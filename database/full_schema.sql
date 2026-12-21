@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS admin_users (
   reset_token_created_at TIMESTAMPTZ,
   password_changed_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   password_must_change  BOOLEAN DEFAULT FALSE,
+  approved              BOOLEAN NOT NULL DEFAULT TRUE, -- signup sets FALSE until the superadmin approves
 
   -- OAuth
   google_id             TEXT UNIQUE,
@@ -252,30 +253,31 @@ VALUES (
 ) ON CONFLICT (id) DO UPDATE SET
   role = 'superadmin',
   password_hash = '$2b$12$C2OVqQFQJc38IJ.dw.NBhOXf3/kZtcL4InN5oBcqhA36X4LgsYftC',
+  password_must_change = TRUE,
   mfa_enabled = FALSE,
   failed_login_attempts = 0,
   locked_until = NULL;
 
 -- Staff account: staff@abcclinic.com  password=Staff@ABC2026!
-INSERT INTO admin_users (id, email, name, display_name, password_hash, role, mfa_enabled, failed_login_attempts)
+INSERT INTO admin_users (id, email, name, display_name, password_hash, role, mfa_enabled, failed_login_attempts, password_must_change)
 VALUES (
   'staff-001',
   'staff@abcclinic.com',
   'Clinic Staff',
   'Clinic Staff',
   '$2b$12$UPmu9L9wjf.Suq9Y9i0RMeAreKQws1VwEuSaKjDPJYnH0sMDsaUba',
-  'staff', FALSE, 0
+  'staff', FALSE, 0, TRUE
 ) ON CONFLICT (email) DO NOTHING;
 
 -- Doctor account: doctor@abcclinic.com  password=Doctor@ABC2026!
-INSERT INTO admin_users (id, email, name, display_name, password_hash, role, mfa_enabled, failed_login_attempts)
+INSERT INTO admin_users (id, email, name, display_name, password_hash, role, mfa_enabled, failed_login_attempts, password_must_change)
 VALUES (
   'doctor-001',
   'doctor@abcclinic.com',
   'Clinic Doctor',
   'Clinic Doctor',
   '$2b$12$ibbfQisjl1nsnx50Xv9q0.wVa1baNl5ZdbdtsMjOqbAVg2iwPXPRa',
-  'admin', FALSE, 0
+  'admin', FALSE, 0, TRUE
 ) ON CONFLICT (email) DO NOTHING;
 
 -- ============================================================

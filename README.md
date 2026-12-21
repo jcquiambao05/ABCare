@@ -57,7 +57,16 @@ Use a current browser. The page styling needs Chrome 111 or later, or an equival
 | Doctor | `doctor@abcclinic.com` | `Doctor@ABC2026!` |
 | Staff | `staff@abcclinic.com` | `Staff@ABC2026!` |
 
-These passwords are public. Change all three after installation. The app forces the change only for the superadmin account.
+These passwords are public. Right after installation, sign in to all three accounts. Each first sign in asks for two things:
+
+1. Scan a QR code with an authenticator app, such as Google Authenticator, and enter the 6-digit code. Every later sign in needs a code from that app.
+2. Set a new password of at least 12 characters.
+
+New accounts from the signup page cannot sign in until the superadmin approves them in Admin Panel, User Accounts.
+
+If a user loses the phone, the superadmin selects Reset MFA in the same place. If the superadmin loses the phone, run `bash manage.sh reset-mfa adminabcare@abclinic.local`.
+
+If email is not set up, password reset codes are written to the app log. Read them with `bash manage.sh logs`.
 
 ## Commands
 
@@ -74,6 +83,7 @@ These passwords are public. Change all three after installation. The app forces 
 | `bash manage.sh backup` | Back up the database and patient files |
 | `bash manage.sh backup-setup` | Schedule a daily backup at 2:00 AM. Backups are kept for 7 days |
 | `bash manage.sh restore <file>` | Restore a database or patient files backup |
+| `bash manage.sh reset-mfa <email>` | Remove a lost authenticator from an account |
 | `bash manage.sh security` | Check for secrets before a git push |
 
 Run `bash manage.sh help` for the full list. Backups are saved in `backups/`. They are also copied to a USB drive that has a folder named `ABCBACKUP`.

@@ -4,6 +4,7 @@ import {
   Loader2, AlertTriangle, CheckCircle, X, Eye, EyeOff, UserX, Mail, Plus,
   ClipboardList, MessageSquare, AlertOctagon, BookOpen
 } from 'lucide-react';
+import { passwordError } from '../lib/signInRules';
 
 interface Props {
   token: string;
@@ -17,6 +18,7 @@ interface UserAccount {
   display_name: string | null;
   role: string;
   mfa_enabled: boolean;
+  approved: boolean;
   created_at: string;
   last_login: string | null;
 }
@@ -200,6 +202,15 @@ export default function AdminPanel({ token, onClose }: Props) {
     } catch (e) { setError((e as Error).message); }
   };
 
+  const handleAccountAction = async (u: UserAccount, action: 'approve' | 'reset-mfa', done: string) => {
+    try {
+      const r = await fetch(`/api/auth/users/${u.id}/${action}`, { method: 'PATCH', headers: authHeaders });
+      if (!r.ok) throw new Error((await r.json()).error);
+      flash(done);
+      loadUsers();
+    } catch (e) { setError((e as Error).message); }
+  };
+
   const handleResetPassword = async () => {
     if (!resetTarget || !resetPw) return;
     setResetSaving(true);
@@ -363,13 +374,37 @@ export default function AdminPanel({ token, onClose }: Props) {
                       {u.mfa_enabled && (
                         <span className="text-[10px] px-2 py-0.5 rounded-full border border-slate-600 text-slate-400">MFA</span>
                       )}
+                      {!u.approved && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full border font-medium text-amber-300 bg-amber-900/40 border-amber-700">Waiting for approval</span>
+                      )}
                     </div>
                     <p className={`text-xs ${muted} truncate`}>{u.email}</p>
                     <p className={`text-xs ${muted}`}>
                       Last login: {u.last_login ? new Date(u.last_login).toLocaleDateString() : 'Never'}
                     </p>
                   </div>
-                  <div className="flex gap-2 flex-shrink-0">
+                  <div className="flex gap-2 flex-shrink-0 flex-wrap justify-end">
+                    {!u.approved && (
+                      <button
+                        onClick={() => handleAccountAction(u, 'approve', `Account "${u.display_name || u.name}" approved.`)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-900/40 hover:bg-emerald-800/60 text-emerald-300 rounded-lg text-xs font-medium transition-colors border border-emerald-800"
+                        title="Allow this account to sign in"
+                      >
+                        <CheckCircle className="w-3.5 h-3.5" /> Approve
+                      </button>
+                    )}
+                    {u.mfa_enabled && (
+                      <button
+                        onClick={() => {
+                          if (confirm(`Reset the authenticator for ${u.email}? They set up a new one at the next sign in.`))
+                            handleAccountAction(u, 'reset-mfa', `Authenticator reset for "${u.display_name || u.name}".`);
+                        }}
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-lg text-xs font-medium transition-colors"
+                        title="Reset authenticator (lost phone)"
+                      >
+                        <Shield className="w-3.5 h-3.5" /> Reset MFA
+                      </button>
+                    )}
                     <button
                       onClick={() => { setResetTarget(u); setResetPw(''); setResetPwShow(false); }}
                       className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-lg text-xs font-medium transition-colors"
@@ -608,7 +643,7 @@ export default function AdminPanel({ token, onClose }: Props) {
                 type={resetPwShow ? 'text' : 'password'}
                 value={resetPw}
                 onChange={e => setResetPw(e.target.value)}
-                placeholder="New password (min 8 chars)"
+                placeholder="New password (min 12 chars)"
                 className="w-full px-3 py-2.5 bg-slate-800 border border-slate-600 text-white rounded-xl text-sm outline-none focus:border-amber-400 pr-10"
               />
               <button onClick={() => setResetPwShow(s => !s)} className={`absolute right-3 top-1/2 -translate-y-1/2 ${muted}`}>
@@ -617,7 +652,7 @@ export default function AdminPanel({ token, onClose }: Props) {
             </div>
             <div className="flex gap-3">
               <button onClick={() => setResetTarget(null)} className="flex-1 py-2.5 bg-slate-700 hover:bg-slate-600 text-white rounded-xl text-sm font-medium transition-colors">Cancel</button>
-              <button onClick={handleResetPassword} disabled={resetSaving || resetPw.length < 8}
+              <button onClick={handleResetPassword} disabled={resetSaving || resetPw.length < 12}
                 className="flex-1 py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-900 rounded-xl text-sm font-bold transition-colors disabled:opacity-50 flex items-center justify-center gap-1">
                 {resetSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Reset Password

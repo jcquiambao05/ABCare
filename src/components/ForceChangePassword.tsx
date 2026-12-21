@@ -3,7 +3,7 @@ import { Lock, Eye, EyeOff, Loader2, ShieldAlert } from 'lucide-react';
 
 interface Props {
   token: string;
-  onChanged: () => void;
+  onChanged: (token: string) => void;
 }
 
 export default function ForceChangePassword({ token, onChanged }: Props) {
@@ -37,7 +37,7 @@ export default function ForceChangePassword({ token, onChanged }: Props) {
       });
       const data = await res.json();
       if (!res.ok) { setError(data.error || 'Failed to change password'); return; }
-      onChanged();
+      onChanged(data.token);
     } catch {
       setError('Network error. Please try again.');
     } finally {
@@ -79,7 +79,7 @@ export default function ForceChangePassword({ token, onChanged }: Props) {
                 onChange={e => setCurrent(e.target.value)}
                 required
                 className="w-full pl-10 pr-10 py-2.5 border border-zinc-200 rounded-xl text-sm outline-none focus:border-emerald-400 focus:ring-1 focus:ring-emerald-400/20"
-                placeholder="Default: Admin@1234567"
+                placeholder="Current password"
               />
               <button type="button" onClick={() => setShowCurrent(v => !v)}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400">

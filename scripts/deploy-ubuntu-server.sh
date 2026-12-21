@@ -175,12 +175,6 @@ server {
         proxy_connect_timeout 75s;
     }
 
-    # Deny direct access to uploads (serve through app instead)
-    location /uploads/ {
-        deny all;
-        return 403;
-    }
-
     # Health check (allow direct)
     location /api/health {
         proxy_pass http://localhost:$APP_PORT/api/health;

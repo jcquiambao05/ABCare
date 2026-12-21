@@ -8,27 +8,33 @@ Reviewed against the source code on 21 December 2026. This is a code review, not
 
 | No. | Severity | Issue | Location | Fix |
 |-----|----------|-------|----------|-----|
-| 1 | High | Files in `/uploads` open without sign in. This includes patient photos, charts and signatures | `server.ts` | Serve files through a route that checks the user |
-| 2 | High | Anyone who can open the app can create a staff or doctor account while fewer than 2 accounts of that role exist. No approval is needed | `src/auth/authRoutes.ts`, signup | Require superadmin approval |
-| 3 | High | Default passwords are public. Only the superadmin account is forced to change its password | `database/full_schema.sql` | Set `password_must_change` for the staff and doctor accounts |
-| 4 | High | No encryption when the app is opened directly on port 3100 | `docker-compose.yml` | Use the Ubuntu server deployment with a domain, which adds HTTPS |
-| 5 | High | The installed Nodemailer version has a known vulnerability. The fix is in version 10, a major update | `package.json` | Update and test email |
-| 6 | Medium | The sign in token is kept in browser local storage, where a script injection could read it | `src/components/App.tsx` | Use an httpOnly cookie |
-| 7 | High | The authenticator code is not enforced. An account that skips the setup step can sign in with only a password. Combined with issue 2, anyone who can open the app can get doctor access | `src/auth/authRoutes.ts` | Block sign in until setup is complete |
-| 8 | Medium | Password reset, password change and admin reset accept 8 characters. Signup requires 12 with mixed types | `src/auth/authRoutes.ts` | Use one rule |
-| 9 | Medium | Behind Nginx, all users share one request limit, because Express does not trust the proxy address | `server.ts` | Set `trust proxy` |
-| 10 | Medium | The first 10 characters of `JWT_SECRET` are written to the log at startup | `server.ts`, `src/auth/authRoutes.ts` | Remove both log lines |
-| 11 | Medium | Docker publishes the app port on all interfaces, so the firewall rule in the server deployment may not block it | `docker-compose.yml` | Bind to `127.0.0.1` when Nginx is used |
-| 12 | Low | No Content Security Policy | `server.ts` | Add a policy |
-| 13 | Low | Audit records can be changed by anyone with database access | `database/full_schema.sql` | Restrict database permissions |
-| 14 | Low | No automatic sign out after inactivity. Tokens expire after 8 hours | `src/components/App.tsx` | Add a timer |
+| 1 | High | No encryption when the app is opened directly on port 3100 | `docker-compose.yml` | Use the Ubuntu server deployment with a domain, which adds HTTPS |
+| 2 | High | The installed Nodemailer version has a known vulnerability. The fix is in version 10, a major update | `package.json` | Update and test email |
+| 3 | Medium | The sign in token is kept in browser local storage, where a script injection could read it | `src/components/App.tsx` | Use an httpOnly cookie |
+| 4 | Medium | Behind Nginx, all users share one request limit, because Express does not trust the proxy address | `server.ts` | Set `trust proxy` |
+| 5 | Medium | Docker publishes the app port on all interfaces, so the firewall rule in the server deployment may not block it | `docker-compose.yml` | Bind to `127.0.0.1` when Nginx is used |
+| 6 | Low | No Content Security Policy | `server.ts` | Add a policy |
+| 7 | Low | Audit records can be changed by anyone with database access | `database/full_schema.sql` | Restrict database permissions |
+| 8 | Low | No automatic sign out after inactivity. Tokens expire after 8 hours | `src/components/App.tsx` | Add a timer |
+| 9 | Medium | Google sign in does not ask for the app's authenticator code. It relies on the security of the Google account | `src/auth/authRoutes.ts` | Require the code after Google sign in |
+| 10 | Medium | A deleted account keeps API and file access until its token expires, up to 8 hours | `src/auth/session.ts` | Check the account in the database on each request |
 
-Related fault: the Nginx configuration in `scripts/deploy-ubuntu-server.sh` blocks `/uploads/`. This protects the files, but patient photos and charts do not display on that deployment. Fixing issue 1 resolves both.
+The first person to sign in to a default account sets its authenticator. Sign in to all three accounts right after installation, before other people can reach the app.
 
 ## Resolved since the May 2026 audit
 
 | Issue | Current state |
 |-------|---------------|
+| Files in `/uploads` opened without sign in | A signed in session is required. The Nginx rule that blocked photos on the server deployment is removed |
+| Open signup gave staff or doctor access | The superadmin must approve each new account |
+| Default passwords could stay in use | All three default accounts must set a new password. The app also applies this at startup to existing databases |
+| Authenticator could be skipped | Every password sign in needs a code. Accounts without an authenticator must set one up first |
+| The token from the password step opened parts of the API | Tokens for unfinished steps are refused by the API |
+| Anyone could set the authenticator of an account by its id | Setup needs a token given after signup or a correct password |
+| Without email settings, password reset codes were shown in the browser | Codes are written only to the app log |
+| Unlimited attempts at authenticator codes | Limited to 20 in 15 minutes by address |
+| Different password rules | One rule: 12 characters with upper case, lower case, number and special character |
+| Part of `JWT_SECRET` in the log | Removed |
 | No request limits | Sign in, signup and password reset are limited by address |
 | No security headers | Helmet is enabled, except Content Security Policy |
 | No backups | `manage.sh backup` saves the database and patient files. `backup-setup` schedules it daily |
@@ -44,7 +50,7 @@ Related fault: the Nginx configuration in `scripts/deploy-ubuntu-server.sh` bloc
 * Uploads are limited by file type and size.
 * Google sign in is limited to listed email addresses.
 * React escapes text by default, and the source does not insert raw HTML into pages.
-* API requests use a token header, not cookies, so other websites cannot send requests as the user.
+* API requests use a token header, not cookies, so other websites cannot send requests as the user. A cookie is used only to open files in `/uploads`.
 
 ## Philippine Data Privacy Act (RA 10173)
 

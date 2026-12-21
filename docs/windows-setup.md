@@ -48,7 +48,10 @@ The first run downloads files from the internet and takes longer than later runs
 | Doctor | `doctor@abcclinic.com` | `Doctor@ABC2026!` |
 | Staff | `staff@abcclinic.com` | `Staff@ABC2026!` |
 
-These passwords are public. Sign in to each account and change its password in Settings.
+These passwords are public. Right after installation, sign in to all three accounts. Each first sign in asks for two things:
+
+1. Scan a QR code with an authenticator app, such as Google Authenticator, and enter the 6-digit code. Every later sign in needs a code from that app.
+2. Set a new password of at least 12 characters.
 
 ## 5. Optional settings
 

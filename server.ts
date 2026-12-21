@@ -3,7 +3,6 @@ import pkg from 'pg';
 const { Pool } = pkg;
 import path from "path";
 import dotenv from "dotenv";
-import jwt from 'jsonwebtoken';
 import multer from 'multer';
 import fs from 'fs';
 import crypto from 'crypto';
@@ -12,6 +11,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import compression from 'compression';
 import { AiOfflineError, askOllama, isOllamaOnline, requireOllama } from './src/ai/ollama.js';
+import { authenticateToken, requireFilesCookie } from './src/auth/session.js';
 
 dotenv.config();
 
@@ -53,10 +53,26 @@ const medicationUpload = multer({ storage: makeStorage('uploads/medications'), f
 const prescriptionUpload = multer({ storage: makeStorage('uploads/prescriptions'), fileFilter: (_, f, cb) => cb(null, ['image/jpeg','image/png','image/webp'].includes(f.mimetype)), limits: { fileSize: 10*1024*1024 } });
 
 // ── DB init ────────────────────────────────────────────────────────────────
+// Hashes of the public default passwords in database/full_schema.sql
+const DEFAULT_PASSWORD_HASHES = [
+  '$2b$12$C2OVqQFQJc38IJ.dw.NBhOXf3/kZtcL4InN5oBcqhA36X4LgsYftC',
+  '$2b$12$UPmu9L9wjf.Suq9Y9i0RMeAreKQws1VwEuSaKjDPJYnH0sMDsaUba',
+  '$2b$12$ibbfQisjl1nsnx50Xv9q0.wVa1baNl5ZdbdtsMjOqbAVg2iwPXPRa',
+];
+
 const initDb = async () => {
   try {
     const client = await pool.connect();
     console.log("✅ Connected to PostgreSQL/Supabase successfully.");
+    // Databases created before this version, including restored backups
+    await client.query('ALTER TABLE IF EXISTS admin_users ADD COLUMN IF NOT EXISTS approved BOOLEAN NOT NULL DEFAULT TRUE');
+    const { rows } = await client.query("SELECT to_regclass('admin_users') AS t");
+    if (rows[0].t) {
+      await client.query(
+        'UPDATE admin_users SET password_must_change = TRUE WHERE password_hash = ANY($1) AND password_must_change IS NOT TRUE',
+        [DEFAULT_PASSWORD_HASHES]
+      );
+    }
     client.release();
   } catch (err) {
     console.error("❌ DATABASE CONNECTION ERROR:", (err as Error).message);
@@ -241,30 +257,17 @@ async function startServer() {
     message: { error: 'Too many requests. Please try again later.' },
   });
   app.use('/api/auth/login',           makeLimit(20,  15 * 60 * 1000));
+  app.use(['/api/auth/verify-mfa', '/api/auth/signup-verify-mfa'], makeLimit(20, 15 * 60 * 1000));
   app.use('/api/auth/forgot-password', makeLimit(5,   15 * 60 * 1000));
   app.use('/api/auth/reset-password',  makeLimit(10,  15 * 60 * 1000));
   app.use('/api/auth/signup',          makeLimit(5,   60 * 60 * 1000));
 
-  // ── Serve uploads (restrict access in Nginx for production) ───────────
-  app.use('/uploads', express.static('uploads'));
-
-  console.log('JWT_SECRET:', process.env.JWT_SECRET ? process.env.JWT_SECRET.substring(0, 10) + '...' : 'NOT SET');
+  // ── Patient files (signed in users only) ──────────────────────────────
+  app.use('/uploads', requireFilesCookie, express.static('uploads', { cacheControl: false, setHeaders: r => r.setHeader('Cache-Control', 'private, no-cache') }));
 
   // ── Auth routes ────────────────────────────────────────────────────────
   const { default: authRoutes } = await import("./src/auth/authRoutes.js");
   app.use('/api/auth', authRoutes(pool));
-
-  // ── Auth middleware ────────────────────────────────────────────────────
-  const authenticateToken = (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    const token = req.headers['authorization']?.split(' ')[1];
-    if (!token) return res.status(401).json({ error: 'Access token required' });
-    try {
-      (req as any).user = jwt.verify(token, process.env.JWT_SECRET!);
-      next();
-    } catch {
-      return res.status(403).json({ error: 'Invalid or expired token' });
-    }
-  };
 
   const requireRole = (...roles: string[]) => (req: express.Request, res: express.Response, next: express.NextFunction) => {
     const role = (req as any).user?.role;

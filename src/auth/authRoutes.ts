@@ -5,7 +5,6 @@
 
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcrypt';
-import jwt from 'jsonwebtoken';
 import speakeasy from 'speakeasy';
 import QRCode from 'qrcode';
 import crypto from 'crypto';
@@ -13,6 +12,10 @@ import { Pool } from 'pg';
 import passport from 'passport';
 import { Strategy as GoogleStrategy } from 'passport-google-oauth20';
 import nodemailer from 'nodemailer';
+import {
+  authenticateToken, bearerToken, clearFilesCookie, readStageToken, setFilesCookie, signAccessToken, signStageToken,
+} from './session.js';
+import { passwordError } from '../lib/signInRules.js';
 
 const router = Router();
 
@@ -63,50 +66,34 @@ async function sendOtpEmail(toEmail: string, otp: string, userName: string): Pro
   }
 }
 
-// JWT Secret — must be set via environment variable (server.ts enforces this on startup)
-const JWT_SECRET = process.env.JWT_SECRET!;
-const JWT_EXPIRES_IN = '8h';
-
-// Debug: Log JWT_SECRET status (only first 10 chars for security)
-console.log('AuthRoutes JWT_SECRET:', JWT_SECRET ? JWT_SECRET.substring(0, 10) + '...' : 'NOT SET');
-
-// Helper: Generate JWT token
-const generateToken = (userId: string, email: string, role: string = 'staff') => {
-  return jwt.sign(
-    { userId, email, role },
-    JWT_SECRET,
-    { expiresIn: JWT_EXPIRES_IN }
-  );
-};
-// Helper: Generate temporary token for MFA
-const generateTempToken = (userId: string) => {
-  return jwt.sign(
-    { userId, temp: true },
-    JWT_SECRET,
-    { expiresIn: '5m' } // 5 minutes to complete MFA
-  );
-};
-
-// Middleware: Verify JWT token
-export const authenticateToken = (req: Request, res: Response, next: Function) => {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-
-  if (!token) {
-    return res.status(401).json({ error: 'Access token required' });
-  }
-
-  jwt.verify(token, JWT_SECRET, (err: any, user: any) => {
-    if (err) {
-      return res.status(403).json({ error: 'Invalid or expired token' });
-    }
-    (req as any).user = user;
-    next();
-  });
-};
-
 // Initialize auth routes
 export default function initAuthRoutes(pool: Pool) {
+
+  const logEvent = async (user: any, action: string, entityType: string, entityId: string | null, description: string) => {
+    try {
+      await pool.query(
+        'INSERT INTO audit_logs (user_id, user_email, action, entity_type, entity_id, description) VALUES ($1,$2,$3,$4,$5,$6)',
+        [user.id, user.email, action, entityType, entityId, description]
+      );
+    } catch (auditErr) {
+      console.error('[AUDIT] Write failed:', (auditErr as Error).message);
+    }
+  };
+
+  // Last step of every password sign in, after the authenticator code is accepted
+  const finishSignIn = async (req: Request, res: Response, user: any) => {
+    if (user.password_must_change) {
+      return res.json({ mustChangePassword: true, token: signStageToken(user.id, 'change-password', 15 * 60) });
+    }
+    const role = user.role || 'staff';
+    await pool.query('UPDATE admin_users SET last_login = NOW() WHERE id = $1', [user.id]);
+    await logEvent(user, 'LOGIN', 'session', null, `${user.name || user.email} signed in as ${role}`);
+    setFilesCookie(req, res, user.id);
+    res.json({
+      token: signAccessToken(user.id, user.email, role),
+      user: { id: user.id, email: user.email, name: user.name, role }
+    });
+  };
   
   // Configure Google OAuth Strategy
   if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
@@ -168,6 +155,8 @@ export default function initAuthRoutes(pool: Pool) {
           );
           user = insertResult.rows[0];
           console.log(`✅ New admin user created via Google OAuth: ${email}`);
+        } else if (user.approved === false) {
+          return done(new Error('Account is waiting for approval'), undefined);
         } else {
           // Update last login
           await pool.query(
@@ -252,50 +241,19 @@ export default function initAuthRoutes(pool: Pool) {
 
       // Reset failed attempts on successful password verification
       await pool.query(
-        'UPDATE admin_users SET failed_login_attempts = 0, locked_until = NULL, last_login = NOW() WHERE id = $1',
+        'UPDATE admin_users SET failed_login_attempts = 0, locked_until = NULL WHERE id = $1',
         [user.id]
       );
 
-      // Check if MFA is enabled
+      if (user.approved === false) {
+        return res.status(403).json({ error: 'This account is waiting for approval by the Super Admin.' });
+      }
+
+      // The password alone never signs anyone in
       if (user.mfa_enabled && user.mfa_secret) {
-        const tempToken = generateTempToken(user.id);
-        return res.json({
-          requiresMFA: true,
-          tempToken
-        });
+        return res.json({ requiresMFA: true, tempToken: signStageToken(user.id, 'mfa', 5 * 60) });
       }
-
-      // Generate full access token (include role from DB)
-      const token = generateToken(user.id, user.email, user.role || 'staff');
-
-      // If password must be changed (first login), signal frontend
-      if (user.password_must_change) {
-        return res.json({
-          mustChangePassword: true,
-          token, // send token so they can call change-password endpoint
-          user: { id: user.id, email: user.email, name: user.name, role: user.role || 'staff' }
-        });
-      }
-
-      // Log the login event
-      try {
-        await pool.query(
-          'INSERT INTO audit_logs (user_id, user_email, action, entity_type, entity_id, description) VALUES ($1,$2,$3,$4,$5,$6)',
-          [user.id, user.email, 'LOGIN', 'session', null, `${user.name || user.email} signed in as ${user.role || 'staff'}`]
-        );
-      } catch (auditErr) {
-        console.error('[AUDIT] Login audit failed:', (auditErr as Error).message);
-      }
-
-      res.json({
-        token,
-        user: {
-          id: user.id,
-          email: user.email,
-          name: user.name,
-          role: user.role || 'staff'
-        }
-      });
+      res.json({ requiresMFASetup: true, setupToken: signStageToken(user.id, 'mfa-setup', 15 * 60) });
 
     } catch (error) {
       console.error('Login error:', error);
@@ -312,17 +270,15 @@ export default function initAuthRoutes(pool: Pool) {
     }
 
     try {
-      // Verify temp token
-      const decoded = jwt.verify(tempToken, JWT_SECRET) as any;
-
-      if (!decoded.temp) {
-        return res.status(401).json({ error: 'Invalid token' });
+      const userId = readStageToken(tempToken, 'mfa');
+      if (!userId) {
+        return res.status(401).json({ error: 'Sign in expired. Enter your password again.' });
       }
 
       // Get user
       const result = await pool.query(
         'SELECT * FROM admin_users WHERE id = $1',
-        [decoded.userId]
+        [userId]
       );
 
       const user = result.rows[0];
@@ -343,28 +299,7 @@ export default function initAuthRoutes(pool: Pool) {
         return res.status(401).json({ error: 'Invalid MFA code' });
       }
 
-      // Generate full access token
-      const token = generateToken(user.id, user.email, user.role || 'staff');
-
-      // Log the MFA login event
-      try {
-        await pool.query(
-          'INSERT INTO audit_logs (user_id, user_email, action, entity_type, entity_id, description) VALUES ($1,$2,$3,$4,$5,$6)',
-          [user.id, user.email, 'LOGIN', 'session', null, `${user.name || user.email} signed in via MFA as ${user.role || 'staff'}`]
-        );
-      } catch (auditErr) {
-        console.error('[AUDIT] MFA login audit failed:', (auditErr as Error).message);
-      }
-
-      res.json({
-        token,
-        user: {
-          id: user.id,
-          email: user.email,
-          name: user.name,
-          role: user.role || 'staff'
-        }
-      });
+      await finishSignIn(req, res, user);
 
     } catch (error) {
       console.error('MFA verification error:', error);
@@ -377,6 +312,12 @@ export default function initAuthRoutes(pool: Pool) {
     const { email } = req.body;
     if (!email) return res.status(400).json({ error: 'Email required' });
 
+    // The code itself is never sent to the browser
+    const emailConfigured = Boolean(process.env.EMAIL_USER && process.env.EMAIL_PASS);
+    const codeMessage = emailConfigured
+      ? 'If an account exists with that email, a 6-digit code has been sent. It expires in 10 minutes.'
+      : 'Email is not set up. If the account exists, the administrator can read the code in the app log. It expires in 10 minutes.';
+
     try {
       const result = await pool.query(
         'SELECT id, email, name, display_name, reset_token_expiry, reset_token_created_at FROM admin_users WHERE email = $1',
@@ -386,7 +327,7 @@ export default function initAuthRoutes(pool: Pool) {
 
       // Always return success to prevent email enumeration
       if (!user) {
-        return res.json({ message: 'If an account exists with that email, a verification code has been sent.' });
+        return res.json({ message: codeMessage });
       }
 
       // Google OAuth accounts have no usable password — direct them to use Google Sign-In
@@ -412,7 +353,7 @@ export default function initAuthRoutes(pool: Pool) {
       }
 
       // Generate 6-digit OTP
-      const otp = Math.floor(100000 + Math.random() * 900000).toString();
+      const otp = crypto.randomInt(100000, 1000000).toString();
       const otpHash = crypto.createHash('sha256').update(otp).digest('hex');
       const otpExpiry = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
@@ -424,16 +365,11 @@ export default function initAuthRoutes(pool: Pool) {
       const userName = user.display_name || user.name || email.split('@')[0];
       const emailSent = await sendOtpEmail(user.email, otp, userName);
 
-      if (!emailSent) {
-        // Email not configured — return OTP directly for local dev
-        return res.json({
-          message: 'Email not configured. Use this code to reset your password:',
-          dev_otp: otp,
-          note: 'Configure EMAIL_USER and EMAIL_PASS in .env to enable email delivery.'
-        });
+      if (!emailSent && emailConfigured) {
+        return res.status(503).json({ error: 'The code could not be sent. Contact the administrator.' });
       }
 
-      res.json({ message: 'A 6-digit verification code has been sent to your email. It expires in 10 minutes.' });
+      res.json({ message: codeMessage });
     } catch (error) {
       console.error('Forgot password error:', error);
       res.status(500).json({ error: 'Internal server error' });
@@ -447,9 +383,8 @@ export default function initAuthRoutes(pool: Pool) {
     if (!email || !otp || !newPassword) {
       return res.status(400).json({ error: 'Email, verification code, and new password are required' });
     }
-    if (newPassword.length < 8) {
-      return res.status(400).json({ error: 'Password must be at least 8 characters' });
-    }
+    const problem = passwordError(newPassword);
+    if (problem) return res.status(400).json({ error: problem });
 
     try {
       const otpHash = crypto.createHash('sha256').update(otp.trim()).digest('hex');
@@ -466,7 +401,7 @@ export default function initAuthRoutes(pool: Pool) {
 
       const passwordHash = await bcrypt.hash(newPassword, 12);
       await pool.query(
-        'UPDATE admin_users SET password_hash = $1, reset_token = NULL, reset_token_expiry = NULL, reset_token_created_at = NULL, password_changed_at = NOW() WHERE id = $2',
+        'UPDATE admin_users SET password_hash = $1, password_must_change = FALSE, reset_token = NULL, reset_token_expiry = NULL, reset_token_created_at = NULL, password_changed_at = NOW() WHERE id = $2',
         [passwordHash, user.id]
       );
 
@@ -641,6 +576,8 @@ export default function initAuthRoutes(pool: Pool) {
         // Handle specific error cases
         if (err.message.includes('not authorized')) {
           return res.redirect('/?error=unauthorized_account');
+        } else if (err.message.includes('waiting for approval')) {
+          return res.redirect('/?error=pending_approval');
         } else if (err.message.includes('Maximum number')) {
           return res.redirect('/?error=max_users_reached');
         } else if (err.message.includes('whitelist not configured')) {
@@ -655,7 +592,7 @@ export default function initAuthRoutes(pool: Pool) {
       }
 
       // Generate JWT token
-      const token = generateToken(user.id, user.email, user.role || 'staff');
+      const token = signAccessToken(user.id, user.email, user.role || 'staff');
 
       // Log the Google OAuth login event (fire-and-forget, non-blocking)
       pool.query(
@@ -686,12 +623,19 @@ export default function initAuthRoutes(pool: Pool) {
         return res.status(404).json({ error: 'User not found' });
       }
 
+      setFilesCookie(req, res, userId, (req as any).user.exp);
       res.json({ user });
 
     } catch (error) {
       console.error('Get user error:', error);
       res.status(500).json({ error: 'Internal server error' });
     }
+  });
+
+  // POST /api/auth/logout — the browser drops its own token; only the server can clear the files cookie
+  router.post('/logout', (req: Request, res: Response) => {
+    clearFilesCookie(req, res);
+    res.json({ success: true });
   });
 
   // PATCH /api/auth/preferences
@@ -762,21 +706,8 @@ export default function initAuthRoutes(pool: Pool) {
     }
 
     // ── Password strength validation ────────────────────────
-    if (password.length < 12) {
-      return res.status(400).json({ error: 'Password must be at least 12 characters' });
-    }
-    if (!/[A-Z]/.test(password)) {
-      return res.status(400).json({ error: 'Password must contain at least one uppercase letter' });
-    }
-    if (!/[a-z]/.test(password)) {
-      return res.status(400).json({ error: 'Password must contain at least one lowercase letter' });
-    }
-    if (!/[0-9]/.test(password)) {
-      return res.status(400).json({ error: 'Password must contain at least one number' });
-    }
-    if (!/[^a-zA-Z0-9]/.test(password)) {
-      return res.status(400).json({ error: 'Password must contain at least one special character' });
-    }
+    const problem = passwordError(password);
+    if (problem) return res.status(400).json({ error: problem });
 
     const normalizedEmail = email.toLowerCase().trim();
 
@@ -818,15 +749,15 @@ export default function initAuthRoutes(pool: Pool) {
       const userId = crypto.randomBytes(16).toString('hex');
 
       await pool.query(
-        `INSERT INTO admin_users (id, email, name, password_hash, role, mfa_enabled, failed_login_attempts, created_at)
-         VALUES ($1, $2, $3, $4, $5, FALSE, 0, NOW())`,
+        `INSERT INTO admin_users (id, email, name, password_hash, role, approved, mfa_enabled, failed_login_attempts, created_at)
+         VALUES ($1, $2, $3, $4, $5, FALSE, FALSE, 0, NOW())`,
         [userId, normalizedEmail, name.trim(), passwordHash, role]
       );
 
       res.status(201).json({
         success: true,
         message: 'Account created. Now set up MFA.',
-        userId  // returned so frontend can call setup-mfa next
+        setupToken: signStageToken(userId, 'mfa-setup', 15 * 60)
       });
 
     } catch (error) {
@@ -836,12 +767,12 @@ export default function initAuthRoutes(pool: Pool) {
   });
 
   // POST /api/auth/signup-setup-mfa
-  // Step 2 of signup: generate TOTP secret + QR code for a newly created account
+  // Generate TOTP secret + QR code, for a new account or for a first sign in without an authenticator
   // The account is NOT yet mfa_enabled — it becomes enabled only after the user
   // scans the QR code and verifies the first code successfully.
   router.post('/signup-setup-mfa', async (req: Request, res: Response) => {
-    const { userId } = req.body;
-    if (!userId) return res.status(400).json({ error: 'userId required' });
+    const userId = readStageToken(req.body.setupToken, 'mfa-setup');
+    if (!userId) return res.status(401).json({ error: 'Setup expired. Sign in to continue.' });
 
     try {
       const result = await pool.query('SELECT email, name, mfa_enabled FROM admin_users WHERE id = $1', [userId]);
@@ -872,11 +803,13 @@ export default function initAuthRoutes(pool: Pool) {
   // Step 3 of signup: user enters the first 6-digit code to confirm their app is working
   // This activates MFA on the account — after this, every login requires the code
   router.post('/signup-verify-mfa', async (req: Request, res: Response) => {
-    const { userId, mfaCode } = req.body;
-    if (!userId || !mfaCode) return res.status(400).json({ error: 'userId and mfaCode required' });
+    const { setupToken, mfaCode } = req.body;
+    const userId = readStageToken(setupToken, 'mfa-setup');
+    if (!userId) return res.status(401).json({ error: 'Setup expired. Sign in to continue.' });
+    if (!mfaCode) return res.status(400).json({ error: 'mfaCode required' });
 
     try {
-      const result = await pool.query('SELECT mfa_secret_temp, mfa_enabled FROM admin_users WHERE id = $1', [userId]);
+      const result = await pool.query('SELECT * FROM admin_users WHERE id = $1', [userId]);
       const user = result.rows[0];
       if (!user) return res.status(404).json({ error: 'User not found' });
       if (user.mfa_enabled) return res.status(400).json({ error: 'MFA already activated' });
@@ -898,38 +831,12 @@ export default function initAuthRoutes(pool: Pool) {
         [userId]
       );
 
-      res.json({ success: true, message: 'MFA activated. Your account is ready. Please log in.' });
+      if (!user.approved) {
+        return res.json({ pendingApproval: true, message: 'Account created. The Super Admin must approve it before you can sign in.' });
+      }
+      await finishSignIn(req, res, user);
     } catch (error) {
       console.error('Signup MFA verify error:', error);
-      res.status(500).json({ error: 'Internal server error' });
-    }
-  });
-
-  // PATCH /api/auth/change-password — any authenticated user can change their own password
-  router.patch('/change-password', authenticateToken, async (req: Request, res: Response) => {
-    const userId = (req as any).user.userId;
-    const { currentPassword, newPassword } = req.body;
-
-    if (!newPassword) return res.status(400).json({ error: 'newPassword is required' });
-    if (newPassword.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
-
-    try {
-      const result = await pool.query('SELECT password_hash, role FROM admin_users WHERE id = $1', [userId]);
-      const user = result.rows[0];
-      if (!user) return res.status(404).json({ error: 'User not found' });
-
-      // Superadmin with no password set can skip current password check
-      const isSuperAdminNoPassword = user.role === 'superadmin' && currentPassword === '';
-      if (!isSuperAdminNoPassword) {
-        if (!currentPassword) return res.status(400).json({ error: 'currentPassword is required' });
-        const valid = await bcrypt.compare(currentPassword, user.password_hash);
-        if (!valid) return res.status(401).json({ error: 'Current password is incorrect' });
-      }
-
-      const hash = await bcrypt.hash(newPassword, 12);
-      await pool.query('UPDATE admin_users SET password_hash = $1, password_changed_at = NOW() WHERE id = $2', [hash, userId]);
-      res.json({ success: true, message: 'Password updated successfully' });
-    } catch (error) {
       res.status(500).json({ error: 'Internal server error' });
     }
   });
@@ -960,7 +867,7 @@ export default function initAuthRoutes(pool: Pool) {
   router.get('/users', authenticateToken, requireSuperAdmin, async (req: Request, res: Response) => {
     try {
       const result = await pool.query(
-        'SELECT id, email, name, display_name, role, mfa_enabled, created_at, last_login FROM admin_users ORDER BY created_at ASC'
+        'SELECT id, email, name, display_name, role, approved, mfa_enabled, created_at, last_login FROM admin_users ORDER BY created_at ASC'
       );
       res.json(result.rows);
     } catch (error) {
@@ -987,12 +894,31 @@ export default function initAuthRoutes(pool: Pool) {
     }
   });
 
+  // PATCH /api/auth/users/:id/approve — allow a signup account to sign in
+  // PATCH /api/auth/users/:id/reset-mfa — for a lost phone; the next sign in sets up a new authenticator
+  const accountActions = {
+    approve: { set: 'approved = TRUE', action: 'APPROVE_ACCOUNT', text: 'Approved account' },
+    'reset-mfa': { set: 'mfa_enabled = FALSE, mfa_secret = NULL, mfa_secret_temp = NULL', action: 'RESET_MFA', text: 'Reset authenticator for' },
+  };
+  for (const [name, { set, action, text }] of Object.entries(accountActions)) {
+    router.patch(`/users/:id/${name}`, authenticateToken, requireSuperAdmin, async (req: Request, res: Response) => {
+      try {
+        const r = await pool.query(`UPDATE admin_users SET ${set} WHERE id = $1 RETURNING email`, [req.params.id]);
+        if (!r.rows[0]) return res.status(404).json({ error: 'User not found' });
+        const { userId, email } = (req as any).user;
+        await logEvent({ id: userId, email }, action, 'user', req.params.id, `${text} ${r.rows[0].email}`);
+        res.json({ success: true });
+      } catch (error) {
+        res.status(500).json({ error: 'Internal server error' });
+      }
+    });
+  }
+
   // PATCH /api/auth/users/:id/reset-password — superadmin resets any user's password
   router.patch('/users/:id/reset-password', authenticateToken, requireSuperAdmin, async (req: Request, res: Response) => {
     const { newPassword } = req.body;
-    if (!newPassword || newPassword.length < 8) {
-      return res.status(400).json({ error: 'newPassword must be at least 8 characters' });
-    }
+    const problem = passwordError(newPassword);
+    if (problem) return res.status(400).json({ error: problem });
     try {
       const hash = await bcrypt.hash(newPassword, 12);
       await pool.query('UPDATE admin_users SET password_hash = $1, password_changed_at = NOW() WHERE id = $2', [hash, req.params.id]);
@@ -1044,41 +970,32 @@ export default function initAuthRoutes(pool: Pool) {
     res.json({ success: true, emails: cleaned });
   });
 
-  // POST /api/auth/change-password — for first-login forced change and voluntary change
-  router.post('/change-password', authenticateToken, async (req: Request, res: Response) => {
-    const userId = (req as any).user.userId;
+  // POST /api/auth/change-password — from Settings, or as the forced step of a sign in
+  router.post('/change-password', async (req: Request, res: Response, next) => {
+    const userId = readStageToken(bearerToken(req), 'change-password');
+    if (!userId) return authenticateToken(req, res, next);
+    (req as any).user = { userId, finishing: true };
+    next();
+  }, async (req: Request, res: Response) => {
+    const { userId, finishing } = (req as any).user;
     const { currentPassword, newPassword } = req.body;
 
     if (!currentPassword || !newPassword) {
       return res.status(400).json({ error: 'Current password and new password are required' });
     }
-    if (newPassword.length < 12) {
-      return res.status(400).json({ error: 'New password must be at least 12 characters' });
-    }
-    if (!/[A-Z]/.test(newPassword)) {
-      return res.status(400).json({ error: 'New password must contain at least one uppercase letter' });
-    }
-    if (!/[a-z]/.test(newPassword)) {
-      return res.status(400).json({ error: 'New password must contain at least one lowercase letter' });
-    }
-    if (!/[0-9]/.test(newPassword)) {
-      return res.status(400).json({ error: 'New password must contain at least one number' });
-    }
-    if (!/[^a-zA-Z0-9]/.test(newPassword)) {
-      return res.status(400).json({ error: 'New password must contain at least one special character' });
+    const problem = passwordError(newPassword);
+    if (problem) return res.status(400).json({ error: problem });
+    if (currentPassword === newPassword) {
+      return res.status(400).json({ error: 'New password must be different from current password' });
     }
 
     try {
-      const result = await pool.query('SELECT password_hash FROM admin_users WHERE id = $1', [userId]);
+      const result = await pool.query('SELECT * FROM admin_users WHERE id = $1', [userId]);
       const user = result.rows[0];
       if (!user) return res.status(404).json({ error: 'User not found' });
 
       const isValid = await bcrypt.compare(currentPassword, user.password_hash);
       if (!isValid) return res.status(401).json({ error: 'Current password is incorrect' });
-
-      if (currentPassword === newPassword) {
-        return res.status(400).json({ error: 'New password must be different from current password' });
-      }
 
       const newHash = await bcrypt.hash(newPassword, 12);
       await pool.query(
@@ -1086,6 +1003,7 @@ export default function initAuthRoutes(pool: Pool) {
         [newHash, userId]
       );
 
+      if (finishing) return await finishSignIn(req, res, { ...user, password_must_change: false });
       res.json({ success: true, message: 'Password changed successfully.' });
     } catch (error) {
       console.error('Change password error:', error);

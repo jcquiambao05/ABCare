@@ -52,9 +52,11 @@ function SignupLink() {
 }
 
 import { checkSessionExpiry } from '../lib/api';
+import { passwordError } from '../lib/signInRules';
+import MfaSetup from './MfaSetup';
 
 export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
-  const [mode, setMode] = useState<'login' | 'forgot' | 'mfa'>('login');
+  const [mode, setMode] = useState<'login' | 'forgot' | 'mfa' | 'mfa-setup'>('login');
   const [forgotStep, setForgotStep] = useState<'email' | 'otp'>('email');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -68,7 +70,6 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
   const [otpCode, setOtpCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
-  const [devOtp, setDevOtp] = useState(''); // shown when email not configured
   const [cooldown, setCooldown] = useState(0);
 
   // Cooldown countdown timer
@@ -104,6 +105,9 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
         case 'unauthorized_account':
           setError('This Google account is not authorized. Only whitelisted accounts can sign in.');
           break;
+        case 'pending_approval':
+          setError('This account is waiting for approval by the Super Admin.');
+          break;
         case 'max_users_reached':
           setError('Maximum number of admin accounts reached. Contact administrator.');
           break;
@@ -117,6 +121,10 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
   }, [onLoginSuccess]);
 
   // Password strength calculation removed from login — only used in signup
+
+  // Used after the password step, the code step and the authenticator setup
+  const finishSignIn = (data: any) =>
+    onLoginSuccess(data.token, data.mustChangePassword ? { mustChangePassword: true } : undefined);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -139,10 +147,9 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
       if (data.requiresMFA) {
         setTempToken(data.tempToken);
         setMode('mfa');
-      } else if (data.mustChangePassword) {
-        onLoginSuccess(data.token, { mustChangePassword: true });
       } else {
-        onLoginSuccess(data.token);
+        setTempToken(data.setupToken);
+        setMode('mfa-setup');
       }
     } catch (err) {
       setError((err as Error).message);
@@ -169,7 +176,7 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
         throw new Error(data.error || 'MFA verification failed');
       }
 
-      onLoginSuccess(data.token);
+      finishSignIn(data);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -181,7 +188,6 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
     e.preventDefault();
     setError('');
     setSuccess('');
-    setDevOtp('');
     setIsLoading(true);
 
     try {
@@ -205,11 +211,6 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
         return;
       }
 
-      // Email not configured in dev — show OTP directly
-      if (data.dev_otp) {
-        setDevOtp(data.dev_otp);
-      }
-
       setSuccess(data.message);
       setCooldown(60);
       setForgotStep('otp');
@@ -224,7 +225,8 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
     e.preventDefault();
     setError('');
     if (!otpCode.trim() || otpCode.length !== 6) { setError('Enter the 6-digit code'); return; }
-    if (newPassword.length < 8) { setError('Password must be at least 8 characters'); return; }
+    const problem = passwordError(newPassword);
+    if (problem) { setError(problem); return; }
     setIsLoading(true);
 
     try {
@@ -243,7 +245,6 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
         setForgotStep('email');
         setOtpCode('');
         setNewPassword('');
-        setDevOtp('');
         setSuccess('');
       }, 2000);
     } catch (err) {
@@ -418,7 +419,7 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
                 className="p-8"
               >
                 <button
-                  onClick={() => { setMode('login'); setForgotStep('email'); setError(''); setSuccess(''); setDevOtp(''); setOtpCode(''); setNewPassword(''); setCooldown(0); }}
+                  onClick={() => { setMode('login'); setForgotStep('email'); setError(''); setSuccess(''); setOtpCode(''); setNewPassword(''); setCooldown(0); }}
                   className="mb-6 flex items-center gap-2 text-slate-500 hover:text-slate-900 transition-colors"
                 >
                   <ArrowLeft className="w-4 h-4" />
@@ -476,17 +477,8 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
                   <>
                     <div className="mb-6">
                       <h2 className="text-2xl font-bold text-slate-900 mb-2">Enter Code</h2>
-                      <p className="text-slate-500">Check your email for the 6-digit code</p>
+                      <p className="text-slate-500">Enter the 6-digit code and a new password</p>
                     </div>
-
-                    {/* Dev OTP display when email not configured */}
-                    {devOtp && (
-                      <div className="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-xl">
-                        <p className="text-xs font-semibold text-amber-800 mb-1">Email not configured — your code:</p>
-                        <p className="text-2xl font-mono font-bold text-amber-700 tracking-widest">{devOtp}</p>
-                        <p className="text-xs text-amber-600 mt-1">Add EMAIL_USER and EMAIL_PASS to .env to enable email delivery.</p>
-                      </div>
-                    )}
 
                     {error && (
                       <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl flex items-start gap-3">
@@ -530,9 +522,9 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
                             value={newPassword}
                             onChange={(e) => setNewPassword(e.target.value)}
                             required
-                            minLength={8}
+                            minLength={12}
                             className="w-full pl-12 pr-12 py-3.5 bg-slate-50 border border-slate-200 text-slate-900 rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 outline-none transition-all placeholder:text-slate-400"
-                            placeholder="Min 8 characters"
+                            placeholder="Min 12 characters"
                           />
                           <button type="button" onClick={() => setShowNewPassword(s => !s)}
                             className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 transition-colors">
@@ -543,7 +535,7 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
 
                       <button
                         type="submit"
-                        disabled={isLoading || otpCode.length !== 6 || newPassword.length < 8}
+                        disabled={isLoading || otpCode.length !== 6 || newPassword.length < 12}
                         className="w-full py-3.5 bg-emerald-500 hover:bg-emerald-600 text-white font-semibold rounded-xl transition-all shadow-lg shadow-emerald-500/20 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                       >
                         {isLoading ? (
@@ -562,6 +554,11 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
                   </>
                 )}
               </motion.div>
+            )}
+
+            {/* First sign in without an authenticator */}
+            {mode === 'mfa-setup' && (
+              <MfaSetup key="mfa-setup" setupToken={tempToken} onDone={finishSignIn} onBack={() => setMode('login')} />
             )}
 
             {/* MFA Verification Form */}

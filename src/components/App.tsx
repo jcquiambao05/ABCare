@@ -138,6 +138,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    fetch('/api/auth/logout', { method: 'POST' }).catch(() => { /* the cookie expires with the session */ });
     localStorage.removeItem('mediflow_auth_token');
     setToken(null); setRole(null); setDisplayName(null); setIsAuthenticated(false);
     setSelectedPatient(null); setIsExpanded(false);
@@ -192,10 +193,9 @@ export default function App() {
     : mustChangePassword && pendingChangeToken
       ? <LazyBoundary><ForceChangePassword
           token={pendingChangeToken}
-          onChanged={() => {
-            // After forced change, complete the login flow with the same token
+          onChanged={newToken => {
             setMustChangePassword(false);
-            handleLoginSuccess(pendingChangeToken!);
+            handleLoginSuccess(newToken);
             setPendingChangeToken(null);
           }}
         /></LazyBoundary>

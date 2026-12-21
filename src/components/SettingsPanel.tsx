@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Type, Monitor, Layout, Home, User, Lock, Eye, EyeOff, CheckCircle, AlertTriangle } from 'lucide-react';
 import { usePreferences, Preferences } from '../hooks/usePreferences';
+import { passwordError } from '../lib/signInRules';
 
 interface Props {
   token: string;
@@ -45,11 +46,12 @@ export default function SettingsPanel({ token, onClose }: Props) {
   const handleChangePassword = async () => {
     setPwError(''); setPwMsg('');
     if (newPw !== confirmPw) { setPwError('Passwords do not match'); return; }
-    if (newPw.length < 8) { setPwError('Password must be at least 8 characters'); return; }
+    const problem = passwordError(newPw);
+    if (problem) { setPwError(problem); return; }
     setPwSaving(true);
     try {
       const r = await fetch('/api/auth/change-password', {
-        method: 'PATCH', headers: authHeaders,
+        method: 'POST', headers: authHeaders,
         body: JSON.stringify({ currentPassword: currentPw, newPassword: newPw }),
       });
       if (!r.ok) throw new Error((await r.json()).error);

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Activity, Mail, Lock, Eye, EyeOff, User, AlertCircle, CheckCircle, Loader2, ArrowLeft, Shield, Smartphone } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { passwordError } from '../lib/signInRules';
 
 interface Props {
   onBack: () => void;
@@ -14,7 +15,7 @@ interface Availability {
 }
 
 // 3 steps: account details → scan QR code → verify code
-type Step = 'form' | 'qr' | 'verify';
+type Step = 'form' | 'qr' | 'verify' | 'done';
 
 export default function SignupPage({ onBack, onSignupSuccess }: Props) {
   const [availability, setAvailability] = useState<Availability | null>(null);
@@ -31,7 +32,7 @@ export default function SignupPage({ onBack, onSignupSuccess }: Props) {
   const [showConfirm, setShowConfirm] = useState(false);
 
   // Step 2 — MFA QR
-  const [newUserId, setNewUserId] = useState('');
+  const [setupToken, setSetupToken] = useState('');
   const [qrCode, setQrCode] = useState('');
   const [mfaSecret, setMfaSecret] = useState('');
 
@@ -75,10 +76,8 @@ export default function SignupPage({ onBack, onSignupSuccess }: Props) {
     if (nameTrimmed.split(/\s+/).filter(Boolean).length < 2) { setError('Please enter your full name (first and last name)'); return; }
 
     if (password !== confirmPassword) { setError('Passwords do not match'); return; }
-    if (password.length < 6) { setError('Password must be at least 6 characters'); return; }
-    if (!/[A-Z]/.test(password)) { setError('Password needs an uppercase letter'); return; }
-    if (!/[0-9]/.test(password)) { setError('Password needs a number'); return; }
-    if (!/[^a-zA-Z0-9]/.test(password)) { setError('Password needs a special character'); return; }
+    const problem = passwordError(password);
+    if (problem) { setError(problem); return; }
 
     setIsLoading(true);
     try {
@@ -91,11 +90,11 @@ export default function SignupPage({ onBack, onSignupSuccess }: Props) {
       if (!res.ok) { setError(data.error || 'Signup failed'); return; }
 
       // Account created — now get the QR code for MFA setup
-      setNewUserId(data.userId);
+      setSetupToken(data.setupToken);
       const mfaRes = await fetch('/api/auth/signup-setup-mfa', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: data.userId }),
+        body: JSON.stringify({ setupToken: data.setupToken }),
       });
       const mfaData = await mfaRes.json();
       if (!mfaRes.ok) { setError(mfaData.error || 'MFA setup failed'); return; }
@@ -116,13 +115,11 @@ export default function SignupPage({ onBack, onSignupSuccess }: Props) {
       const res = await fetch('/api/auth/signup-verify-mfa', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: newUserId, mfaCode }),
+        body: JSON.stringify({ setupToken, mfaCode }),
       });
       const data = await res.json();
       if (!res.ok) { setError(data.error || 'Invalid code'); return; }
-      // MFA activated — account is fully ready
-      setTimeout(() => onSignupSuccess(), 1500);
-      setStep('verify'); // show success state
+      setStep('done');
     } catch { setError('Network error. Please try again.'); }
     finally { setIsLoading(false); }
   };
@@ -150,7 +147,7 @@ export default function SignupPage({ onBack, onSignupSuccess }: Props) {
         <div className="flex items-center justify-center gap-3 mb-6">
           {['Account', 'Scan QR', 'Verify'].map((label, i) => {
             const stepNum = i + 1;
-            const currentNum = step === 'form' ? 1 : step === 'qr' ? 2 : 3;
+            const currentNum = step === 'form' ? 1 : step === 'qr' ? 2 : step === 'verify' ? 3 : 4;
             const done = currentNum > stepNum;
             const active = currentNum === stepNum;
             return (
@@ -306,6 +303,15 @@ export default function SignupPage({ onBack, onSignupSuccess }: Props) {
                   className="w-full py-3.5 bg-emerald-500 hover:bg-emerald-600 text-white font-semibold rounded-xl transition-all">
                   I've scanned it → Enter verification code
                 </button>
+              </motion.div>
+            )}
+
+            {step === 'done' && (
+              <motion.div key="done" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-center py-4">
+                <CheckCircle className="w-12 h-12 text-emerald-500 mx-auto mb-4" />
+                <h2 className="text-xl font-bold text-slate-900 mb-2">Waiting for Approval</h2>
+                <p className="text-slate-500 text-sm">Your account was created. You can sign in after the Super Admin approves it.</p>
+                <button onClick={onSignupSuccess} className="mt-6 px-6 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl font-medium">Back to Login</button>
               </motion.div>
             )}
 

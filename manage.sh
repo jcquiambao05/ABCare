@@ -316,6 +316,18 @@ cmd_restore() {
   esac
 }
 
+# For a superadmin who lost the phone. Other accounts are reset in the Admin Panel.
+cmd_reset_mfa() {
+  local email="${1:-}" result
+  [ -n "$email" ] || die "Usage: bash manage.sh reset-mfa <email>"
+  service_running postgres || die "The database is not running. Run: bash manage.sh start"
+  result=$(echo "UPDATE admin_users SET mfa_enabled = FALSE, mfa_secret = NULL, mfa_secret_temp = NULL WHERE email = lower(:'email') RETURNING email;" \
+    | dc exec -T postgres sh -c 'psql -qtA -v ON_ERROR_STOP=1 -v email="$1" -U "$POSTGRES_USER" "$POSTGRES_DB"' _ "$email") \
+    || die "Reset failed"
+  [ -n "$result" ] || die "No account with email $email"
+  ok "Authenticator reset for $result. The next sign in sets up a new one."
+}
+
 # ── Local development (Supabase + npm run dev) ─────────────────────────────
 
 # True only if the saved PID is a process group started from this folder.
@@ -417,6 +429,7 @@ Local development (Linux):
   dev-stop --all   Also stop Supabase
 
 Other:
+  reset-mfa <email>  Remove a lost authenticator from an account
   security         Check for secrets before a git push
 
 HELP
@@ -440,6 +453,7 @@ case "${1:-help}" in
   restore)        cmd_restore "${2:-}" ;;
   dev)            cmd_dev ;;
   dev-stop)       cmd_dev_stop "${2:-}" ;;
+  reset-mfa)      cmd_reset_mfa "${2:-}" ;;
   security)       exec bash "$SCRIPT_DIR/scripts/check-secrets.sh" ;;
   help|-h|--help) cmd_help ;;
   *)              cmd_help; die "Unknown command: $1" ;;
