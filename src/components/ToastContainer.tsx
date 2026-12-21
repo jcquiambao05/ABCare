@@ -9,23 +9,24 @@ const ICONS = {
   info:    Info,
 };
 
-const STYLES = {
-  success: 'bg-emerald-500 text-white',
-  error:   'bg-red-500 text-white',
-  warn:    'bg-amber-500 text-white',
-  info:    'bg-blue-500 text-white',
+const ICON_COLORS = {
+  success: 'text-success-dot',
+  error:   'text-danger-strong',
+  warn:    'text-warning-dot',
+  info:    'text-info-dot',
 };
 
 function ToastItem({ toast, onRemove }: { toast: Toast; onRemove: (id: string) => void }) {
   const Icon = ICONS[toast.type];
   return (
-    <div className={`flex items-start gap-3 px-4 py-3 rounded-2xl shadow-xl min-w-[260px] max-w-[340px] ${STYLES[toast.type]}`}
-      style={{ animation: 'toast-in 0.2s ease' }}>
-      <Icon className="w-4 h-4 flex-shrink-0 mt-0.5" />
-      <p className="flex-1 text-sm font-medium leading-snug">{toast.message}</p>
-      <button onClick={() => onRemove(toast.id)}
-        className="flex-shrink-0 opacity-70 hover:opacity-100 transition-opacity">
-        <X className="w-3.5 h-3.5" />
+    <div role={toast.type === 'error' ? 'alert' : 'status'}
+      className="flex items-start gap-3 px-4 py-3 rounded-card border border-border bg-surface shadow-pop min-w-[260px] max-w-[340px]"
+      style={{ animation: 'toast-in 0.2s ease-out' }}>
+      <Icon aria-hidden className={`size-4 shrink-0 mt-0.5 ${ICON_COLORS[toast.type]}`} />
+      <p className="flex-1 text-13 font-medium text-text">{toast.message}</p>
+      <button type="button" aria-label="Dismiss message" onClick={() => onRemove(toast.id)}
+        className="shrink-0 text-text-muted hover:text-text transition-colors cursor-pointer">
+        <X className="size-4" />
       </button>
     </div>
   );

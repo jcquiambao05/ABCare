@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Type, Monitor, Layout, Home, User, Lock, Eye, EyeOff, CheckCircle, AlertTriangle } from 'lucide-react';
+import { X, Type, Monitor, Layout, Home, User, Lock, Eye, EyeOff, CheckCircle, AlertTriangle, Sun, Contrast } from 'lucide-react';
 import { usePreferences, Preferences } from '../hooks/usePreferences';
 import { passwordError } from '../lib/signInRules';
 
@@ -63,11 +63,10 @@ export default function SettingsPanel({ token, onClose }: Props) {
   };
 
   const themeOptions = [
-    { value: 'light' as const, label: 'Light', icon: '☀️' },
-    { value: 'dark' as const, label: 'Dark', icon: '🌙' },
-    { value: 'system' as const, label: 'System', icon: '💻' },
-    { value: 'high-contrast' as const, label: 'High Contrast', icon: '⬛' },
+    { value: 'light' as const, label: 'Light', icon: Sun },
+    { value: 'high-contrast' as const, label: 'High Contrast', icon: Contrast },
   ];
+  const activeTheme = preferences.theme === 'high-contrast' ? 'high-contrast' : 'light';
 
   const inputCls = 'w-full px-3 py-2 bg-zinc-800 border border-zinc-600 text-white rounded-xl text-sm outline-none focus:border-emerald-500 transition-colors placeholder:text-zinc-500';
 
@@ -133,7 +132,7 @@ export default function SettingsPanel({ token, onClose }: Props) {
                   type={showPw ? 'text' : 'password'}
                   value={newPw}
                   onChange={e => setNewPw(e.target.value)}
-                  placeholder="New password (min 8 chars)"
+                  placeholder="New password (min 12 chars)"
                   className={`${inputCls} pr-10`}
                 />
                 <button onClick={() => setShowPw(s => !s)} className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500">
@@ -196,11 +195,11 @@ export default function SettingsPanel({ token, onClose }: Props) {
               {themeOptions.map(t => (
                 <button key={t.value} onClick={() => set({ theme: t.value })}
                   className={`py-2.5 px-3 rounded-lg text-sm font-medium transition-colors flex items-center gap-2 ${
-                    preferences.theme === t.value
+                    activeTheme === t.value
                       ? 'bg-emerald-500 text-white'
                       : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200'
                   }`}>
-                  <span>{t.icon}</span>
+                  <t.icon className="w-4 h-4" />
                   {t.label}
                 </button>
               ))}

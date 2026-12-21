@@ -1,22 +1,125 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+@import "@fontsource-variable/inter";
 @import "tailwindcss";
 
+/* ── Design tokens ─────────────────────────────────────────────────────────
+   The only colors the UI may use. High Contrast replaces them further down. */
+:root {
+  --accent: #047857;
+  --accent-hover: #065F46;
+  --accent-soft: #ECFDF5;
+  --accent-soft-2: #D1FAE5;
+  --accent-text: #065F46;
+  --on-accent: #FFFFFF;
 
-@theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --bg: #F8FAFC;
+  --surface: #FFFFFF;
+  --border: #E2E8F0;
+  --border-subtle: #F1F5F9;
+  --muted-bg: #F1F5F9;
+  --text: #0F172A;
+  --text-2: #334155;
+  --text-3: #475569;
+  --text-muted: #64748B;
+
+  /* Status only, never decorative */
+  --success-text: #065F46;
+  --success-bg: #ECFDF5;
+  --success-dot: #10B981;
+  --warning-text: #92400E;
+  --warning-bg: #FFFBEB;
+  --warning-dot: #F59E0B;
+  --info-text: #1E40AF;
+  --info-bg: #EFF6FF;
+  --info-dot: #3B82F6;
+  --danger-text: #991B1B;
+  --danger-bg: #FEF2F2;
+  --danger-border: #FECACA;
+  --danger-strong: #B91C1C;
+
+  /* Follows the Font Size setting */
+  --ui-scale: 1;
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  /* Weights stop at 600 */
+  --font-weight-bold: 600;
+  --font-weight-extrabold: 600;
+  --font-weight-black: 600;
+
+  /* One spacing step is 4px at the Normal font size */
+  --spacing: calc(4px * var(--ui-scale));
+
+  /* text-11 is for section labels, text-14 for body, text-24 for page titles, text-28 for KPIs */
+  --text-11: calc(11px * var(--ui-scale));
+  --text-11--line-height: 1.45;
+  --text-12: calc(12px * var(--ui-scale));
+  --text-12--line-height: 1.5;
+  --text-13: calc(13px * var(--ui-scale));
+  --text-13--line-height: 1.5;
+  --text-14: calc(14px * var(--ui-scale));
+  --text-14--line-height: 1.5;
+  --text-15: calc(15px * var(--ui-scale));
+  --text-15--line-height: 1.4;
+  --text-16: calc(16px * var(--ui-scale));
+  --text-16--line-height: 1.4;
+  --text-24: calc(24px * var(--ui-scale));
+  --text-24--line-height: 1.25;
+  --text-28: calc(28px * var(--ui-scale));
+  --text-28--line-height: 1.2;
+
+  --radius-control: 6px;
+  --radius-panel: 8px;
+  --radius-card: 10px;
+  --shadow-pop: 0 12px 32px rgba(15, 23, 42, .10);
+
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-soft-2: var(--accent-soft-2);
+  --color-accent-text: var(--accent-text);
+  --color-on-accent: var(--on-accent);
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-border: var(--border);
+  --color-border-subtle: var(--border-subtle);
+  --color-muted-bg: var(--muted-bg);
+  --color-text: var(--text);
+  --color-text-2: var(--text-2);
+  --color-text-3: var(--text-3);
+  --color-text-muted: var(--text-muted);
+  --color-success-text: var(--success-text);
+  --color-success-bg: var(--success-bg);
+  --color-success-dot: var(--success-dot);
+  --color-warning-text: var(--warning-text);
+  --color-warning-bg: var(--warning-bg);
+  --color-warning-dot: var(--warning-dot);
+  --color-info-text: var(--info-text);
+  --color-info-bg: var(--info-bg);
+  --color-info-dot: var(--info-dot);
+  --color-danger-text: var(--danger-text);
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-border: var(--danger-border);
+  --color-danger-strong: var(--danger-strong);
 }
 
 @layer base {
   body {
-    @apply font-sans antialiased text-zinc-900 bg-zinc-50;
+    @apply font-sans antialiased text-text bg-bg;
+    font-variant-numeric: tabular-nums;
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 }
 
 /* ── Font size scaling ─────────────────────────────────────────────────── */
-html.font-normal { font-size: 14px; }
-html.font-large  { font-size: 16px; }
-html.font-xlarge { font-size: 18px; }
+html.font-normal { font-size: 14px; --ui-scale: 1; }
+html.font-large  { font-size: 16px; --ui-scale: calc(16 / 14); }
+html.font-xlarge { font-size: 18px; --ui-scale: calc(18 / 14); }
 
 /* ── Toast animation ───────────────────────────────────────────────────── */
 @keyframes toast-in {
@@ -30,57 +133,41 @@ html.font-xlarge { font-size: 18px; }
   100% { background-position: 400px 0; }
 }
 .skeleton {
-  background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
+  background: linear-gradient(90deg, var(--muted-bg) 25%, var(--border) 50%, var(--muted-bg) 75%);
   background-size: 800px 100%;
   animation: shimmer 1.4s ease-in-out infinite;
-  border-radius: 0.5rem;
-}
-
-/* ── Theme: Light (default) ────────────────────────────────────────────── */
-html[data-theme="light"] body {
-  background-color: #fafafa;
-  color: #18181b;
-}
-
-/* ── Theme: Dark ───────────────────────────────────────────────────────── */
-html[data-theme="dark"] body {
-  background-color: #18181d;
-  color: #e4e4e7;
-}
-
-html[data-theme="dark"] .bg-white { background-color: #222228 !important; }
-html[data-theme="dark"] .bg-zinc-50 { background-color: #18181d !important; }
-html[data-theme="dark"] .bg-zinc-100 { background-color: #2a2a31 !important; }
-html[data-theme="dark"] .bg-zinc-100\/90 { background-color: rgba(42,42,49,0.92) !important; }
-html[data-theme="dark"] .text-zinc-900 { color: #f0f0f2 !important; }
-html[data-theme="dark"] .text-zinc-800 { color: #e4e4e7 !important; }
-html[data-theme="dark"] .text-zinc-700 { color: #d1d1d6 !important; }
-html[data-theme="dark"] .text-zinc-600 { color: #b8b8c0 !important; }
-html[data-theme="dark"] .text-zinc-500 { color: #8e8e99 !important; }
-html[data-theme="dark"] .text-zinc-400 { color: #72727d !important; }
-html[data-theme="dark"] .border-zinc-200 { border-color: #3a3a42 !important; }
-html[data-theme="dark"] .border-zinc-100 { border-color: #2e2e35 !important; }
-
-/* Cabinet label in dark mode — softer, not harsh white */
-html[data-theme="dark"] .text-zinc-500.uppercase { color: #7a7a85 !important; }
-
-/* Archive Day button — muted grey, not bright white */
-html[data-theme="dark"] .bg-zinc-200 { background-color: #35353d !important; }
-html[data-theme="dark"] .hover\:bg-zinc-300:hover { background-color: #3f3f48 !important; }
-html[data-theme="dark"] .text-zinc-700 { color: #c0c0c8 !important; }
-
-/* Chat bubbles — ensure model messages are readable */
-html[data-theme="dark"] .border-zinc-200.text-zinc-800 { 
-  background-color: #2e2e35 !important;
-  color: #e4e4e7 !important;
-  border-color: #3a3a42 !important;
+  border-radius: 6px;
 }
 
 /* ── High Contrast ─────────────────────────────────────────────────────── */
-html[data-theme="high-contrast"] body {
-  background-color: #000000;
-  color: #ffffff;
+html[data-theme="high-contrast"] {
+  --accent: #FFFF00;
+  --accent-hover: #FFFFFF;
+  --accent-soft: #000000;
+  --accent-soft-2: #000000;
+  --accent-text: #FFFF00;
+  --on-accent: #000000;
+  --bg: #000000;
+  --surface: #000000;
+  --border: #FFFFFF;
+  --border-subtle: #FFFFFF;
+  --muted-bg: #000000;
+  --text: #FFFFFF;
+  --text-2: #FFFFFF;
+  --text-3: #FFFFFF;
+  --text-muted: #FFFF00;
+  --success-text: #FFFFFF;
+  --success-bg: #000000;
+  --warning-text: #FFFFFF;
+  --warning-bg: #000000;
+  --info-text: #FFFFFF;
+  --info-bg: #000000;
+  --danger-text: #FFFFFF;
+  --danger-bg: #000000;
+  --danger-border: #FFFFFF;
 }
+html[data-theme="high-contrast"] .skeleton { background: #333333; animation: none; }
+/* Rules for screens that do not use the tokens yet */
 html[data-theme="high-contrast"] .bg-white { background-color: #000 !important; }
 html[data-theme="high-contrast"] .bg-zinc-50 { background-color: #000 !important; }
 html[data-theme="high-contrast"] .text-zinc-900 { color: #fff !important; }

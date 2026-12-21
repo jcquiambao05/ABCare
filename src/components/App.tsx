@@ -10,6 +10,7 @@ import LazyBoundary from './LazyBoundary';
 import { CabinetSkeleton } from './Skeleton';
 import { toast } from '../hooks/useToast';
 import { api } from '../lib/api';
+import { cabinetOf, compareNames } from '../lib/format';
 import type { Patient } from '../types/index';
 import {
   PreferencesContext,
@@ -156,23 +157,11 @@ export default function App() {
   useEffect(() => { if (isAuthenticated && token) fetchPatients(); }, [isAuthenticated, token, fetchPatients]);
 
   const filtered = patients.filter(p => p.full_name.toLowerCase().includes(searchQuery.toLowerCase()));
-  const grouped = filtered.reduce((acc, p) => {
-    // Group by first letter of LAST name (last word in full_name)
-    const words = p.full_name.trim().split(/\s+/);
-    const lastName = words[words.length - 1] || p.full_name;
-    const key = lastName[0]?.toUpperCase() || '#';
-    if (!acc[key]) acc[key] = [];
-    acc[key].push(p);
+  // Cabinet = first letter of the surname, patients inside it A to Z by surname
+  const grouped = [...filtered].sort((a, b) => compareNames(a.full_name, b.full_name)).reduce((acc, p) => {
+    (acc[cabinetOf(p.full_name)] ??= []).push(p);
     return acc;
   }, {} as Record<string, Patient[]>);
-  // Sort patients within each cabinet by last name
-  Object.values(grouped).forEach(list =>
-    list.sort((a, b) => {
-      const lastA = a.full_name.trim().split(/\s+/).pop()!.toLowerCase();
-      const lastB = b.full_name.trim().split(/\s+/).pop()!.toLowerCase();
-      return lastA.localeCompare(lastB);
-    })
-  );
   const cabinets = Object.keys(grouped).sort();
 
   if (isLoading) return (

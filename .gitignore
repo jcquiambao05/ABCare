@@ -337,6 +337,10 @@ config.local.json
 # END OF .gitignore
 # ============================================
 
+# Design export used as a reference, not part of the app
+ABCare OmniFlow redesign-project/
+*.zip
+
 # Runtime PID files
 .ocr_pid
 .webapp_pid
