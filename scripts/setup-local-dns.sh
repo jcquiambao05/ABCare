@@ -53,9 +53,9 @@ CLINIC_HOST="${CLINIC_HOST:-clinic.local}"
 # Strip port if accidentally included
 CLINIC_HOST="${CLINIC_HOST%%:*}"
 
-# ── Prompt for port (default 3000) ───────────────────────────────────────
-read -p "  App port [3000]: " APP_PORT
-APP_PORT="${APP_PORT:-3000}"
+# ── Prompt for port (default 3100) ───────────────────────────────────────
+read -p "  App port [3100]: " APP_PORT
+APP_PORT="${APP_PORT:-3100}"
 
 echo ""
 info "Will map: ${BOLD}${CLINIC_HOST}${NC} → ${BOLD}${SERVER_IP}${NC}"

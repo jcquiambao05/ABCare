@@ -20,7 +20,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 
 interface LoginProps {
-  onLoginSuccess: (token: string) => void;
+  onLoginSuccess: (token: string, opts?: { mustChangePassword?: boolean }) => void;
   onShowSignup: () => void;
 }
 
@@ -139,6 +139,8 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
       if (data.requiresMFA) {
         setTempToken(data.tempToken);
         setMode('mfa');
+      } else if (data.mustChangePassword) {
+        onLoginSuccess(data.token, { mustChangePassword: true });
       } else {
         onLoginSuccess(data.token);
       }

@@ -43,7 +43,7 @@ if (-not (Test-Path $envPath)) {
     Write-Host "[OK] .env created with random secrets" -ForegroundColor Green
 }
 
-$port = "3000"
+$port = "3100"
 $match = Select-String -Path $envPath -Pattern '^APP_PORT=(\d+)' | Select-Object -Last 1
 if ($match) { $port = $match.Matches[0].Groups[1].Value }
 $url = "http://localhost:$port"

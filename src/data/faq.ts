@@ -145,8 +145,8 @@ export const FAQ_DATA: FaqCategory[] = [
     icon: '⚙️',
     items: [
       {
-        q: 'The AI briefing says "AI is offline" every morning.',
-        a: 'The morning briefing uses a local AI (Ollama). If Ollama is not installed or running, the briefing is skipped. The rest of the app works fully without it.',
+        q: 'Why is there no morning briefing on the dashboard?',
+        a: 'The morning briefing uses a local AI (Ollama). If Ollama is not installed or running, the briefing is not shown and AI chat is off. The rest of the app works fully without it.',
       },
       {
         q: 'How do I stop the web app?',
@@ -158,7 +158,7 @@ export const FAQ_DATA: FaqCategory[] = [
       },
       {
         q: 'How do I access the system from another computer in the clinic?',
-        a: 'Open a browser on any computer connected to the clinic\'s network. Type the server\'s IP address followed by :3000 (example: http://192.168.1.50:3000). If local DNS is set up, use the hostname instead.',
+        a: 'Open a browser on any computer connected to the clinic\'s network. Type the server\'s IP address followed by :3100 (example: http://192.168.1.50:3100). If local DNS is set up, use the hostname instead.',
       },
     ],
   },

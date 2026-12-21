@@ -38,7 +38,7 @@ cp .env.example .env
 docker compose up -d
 
 # 3. Open the app
-open http://localhost:3000
+open http://localhost:3100
 ```
 
 

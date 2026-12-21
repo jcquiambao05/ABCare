@@ -63,8 +63,8 @@ async function sendOtpEmail(toEmail: string, otp: string, userName: string): Pro
   }
 }
 
-// JWT Secret (should be in .env)
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key-change-in-production';
+// JWT Secret — must be set via environment variable (server.ts enforces this on startup)
+const JWT_SECRET = process.env.JWT_SECRET!;
 const JWT_EXPIRES_IN = '8h';
 
 // Debug: Log JWT_SECRET status (only first 10 chars for security)
@@ -113,7 +113,7 @@ export default function initAuthRoutes(pool: Pool) {
     passport.use(new GoogleStrategy({
       clientID: process.env.GOOGLE_CLIENT_ID,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-      callbackURL: process.env.GOOGLE_CALLBACK_URL || 'http://localhost:3000/api/auth/google/callback'
+      callbackURL: process.env.GOOGLE_CALLBACK_URL || 'http://localhost:3100/api/auth/google/callback'
     },
     async (accessToken, refreshToken, profile, done) => {
       try {
@@ -267,6 +267,15 @@ export default function initAuthRoutes(pool: Pool) {
 
       // Generate full access token (include role from DB)
       const token = generateToken(user.id, user.email, user.role || 'staff');
+
+      // If password must be changed (first login), signal frontend
+      if (user.password_must_change) {
+        return res.json({
+          mustChangePassword: true,
+          token, // send token so they can call change-password endpoint
+          user: { id: user.id, email: user.email, name: user.name, role: user.role || 'staff' }
+        });
+      }
 
       // Log the login event
       try {
@@ -1033,6 +1042,55 @@ export default function initAuthRoutes(pool: Pool) {
     }
 
     res.json({ success: true, emails: cleaned });
+  });
+
+  // POST /api/auth/change-password — for first-login forced change and voluntary change
+  router.post('/change-password', authenticateToken, async (req: Request, res: Response) => {
+    const userId = (req as any).user.userId;
+    const { currentPassword, newPassword } = req.body;
+
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({ error: 'Current password and new password are required' });
+    }
+    if (newPassword.length < 12) {
+      return res.status(400).json({ error: 'New password must be at least 12 characters' });
+    }
+    if (!/[A-Z]/.test(newPassword)) {
+      return res.status(400).json({ error: 'New password must contain at least one uppercase letter' });
+    }
+    if (!/[a-z]/.test(newPassword)) {
+      return res.status(400).json({ error: 'New password must contain at least one lowercase letter' });
+    }
+    if (!/[0-9]/.test(newPassword)) {
+      return res.status(400).json({ error: 'New password must contain at least one number' });
+    }
+    if (!/[^a-zA-Z0-9]/.test(newPassword)) {
+      return res.status(400).json({ error: 'New password must contain at least one special character' });
+    }
+
+    try {
+      const result = await pool.query('SELECT password_hash FROM admin_users WHERE id = $1', [userId]);
+      const user = result.rows[0];
+      if (!user) return res.status(404).json({ error: 'User not found' });
+
+      const isValid = await bcrypt.compare(currentPassword, user.password_hash);
+      if (!isValid) return res.status(401).json({ error: 'Current password is incorrect' });
+
+      if (currentPassword === newPassword) {
+        return res.status(400).json({ error: 'New password must be different from current password' });
+      }
+
+      const newHash = await bcrypt.hash(newPassword, 12);
+      await pool.query(
+        'UPDATE admin_users SET password_hash = $1, password_must_change = FALSE, password_changed_at = NOW() WHERE id = $2',
+        [newHash, userId]
+      );
+
+      res.json({ success: true, message: 'Password changed successfully.' });
+    } catch (error) {
+      console.error('Change password error:', error);
+      res.status(500).json({ error: 'Internal server error' });
+    }
   });
 
   return router;

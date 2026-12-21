@@ -24,6 +24,8 @@ RUN mkdir -p uploads/patients uploads/charts uploads/medications \
              uploads/prescriptions uploads/signatures
 
 # Expose web app port
+# Fixed inside the container. The port on the host is APP_PORT in .env
+ENV PORT=3000
 EXPOSE 3000
 
 # Health check

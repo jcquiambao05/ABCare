@@ -17,6 +17,7 @@ import CalendarPage from './CalendarPage';
 import LoginTransition from './LoginTransition';
 import ToastContainer from './ToastContainer';
 import { CabinetSkeleton } from './Skeleton';
+import ForceChangePassword from './ForceChangePassword';
 import { toast } from '../hooks/useToast';
 import { api } from '../lib/api';
 import type { Patient } from '../types/index';
@@ -46,6 +47,8 @@ export default function App() {
   const [showAdminPanel, setShowAdminPanel] = useState(false);
   const [preferences, setPreferences] = useState<Preferences>(defaultPreferences);
   const [showSignup, setShowSignup] = useState(false);
+  const [mustChangePassword, setMustChangePassword] = useState(false);
+  const [pendingChangeToken, setPendingChangeToken] = useState<string | null>(null);
 
   // Listen for signup trigger from Login's SignupLink sub-component
   useEffect(() => {
@@ -97,7 +100,13 @@ export default function App() {
     } catch { /* preference save failure is non-critical */ }
   }, [preferences]);
 
-  const handleLoginSuccess = async (newToken: string) => {
+  const handleLoginSuccess = async (newToken: string, opts?: { mustChangePassword?: boolean }) => {
+    // First-login forced password change
+    if (opts?.mustChangePassword) {
+      setPendingChangeToken(newToken);
+      setMustChangePassword(true);
+      return;
+    }
     localStorage.setItem('mediflow_auth_token', newToken);
     setToken(newToken);
     try {
@@ -177,7 +186,17 @@ export default function App() {
 
   if (!isAuthenticated) return showSignup
     ? <SignupPage onBack={() => setShowSignup(false)} onSignupSuccess={() => { setShowSignup(false); }} />
-    : <Login onLoginSuccess={handleLoginSuccess} onShowSignup={() => setShowSignup(true)} />;
+    : mustChangePassword && pendingChangeToken
+      ? <ForceChangePassword
+          token={pendingChangeToken}
+          onChanged={() => {
+            // After forced change, complete the login flow with the same token
+            setMustChangePassword(false);
+            handleLoginSuccess(pendingChangeToken!);
+            setPendingChangeToken(null);
+          }}
+        />
+      : <Login onLoginSuccess={handleLoginSuccess} onShowSignup={() => setShowSignup(true)} />;
 
   return (
     <PreferencesContext.Provider value={{ preferences, updatePreferences }}>

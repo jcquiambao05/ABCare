@@ -75,7 +75,7 @@ export default function SignupPage({ onBack, onSignupSuccess }: Props) {
     if (nameTrimmed.split(/\s+/).filter(Boolean).length < 2) { setError('Please enter your full name (first and last name)'); return; }
 
     if (password !== confirmPassword) { setError('Passwords do not match'); return; }
-    if (password.length < 12) { setError('Password must be at least 12 characters'); return; }
+    if (password.length < 6) { setError('Password must be at least 6 characters'); return; }
     if (!/[A-Z]/.test(password)) { setError('Password needs an uppercase letter'); return; }
     if (!/[0-9]/.test(password)) { setError('Password needs a number'); return; }
     if (!/[^a-zA-Z0-9]/.test(password)) { setError('Password needs a special character'); return; }

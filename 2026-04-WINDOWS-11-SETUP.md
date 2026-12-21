@@ -139,7 +139,7 @@ This script will:
 3. ✅ Build the ABCare app container
 4. ✅ Start all services
 5. ✅ Wait for the app to be healthy
-6. ✅ Open your browser to http://localhost:3000
+6. ✅ Open your browser to http://localhost:3100
 
 > **First run takes 10–20 minutes** because it downloads:
 > - PostgreSQL 15 image (~80 MB)
@@ -165,7 +165,7 @@ abccare-ollama      Up (healthy)
 abccare-app         Up (healthy)
 ```
 
-Open your browser: **http://localhost:3000**
+Open your browser: **http://localhost:3100**
 
 ---
 
@@ -238,8 +238,8 @@ Get-Content backup_20260101_120000.sql | docker compose exec -T postgres psql -U
 - Restart Docker Desktop from the system tray
 - Check Windows Features: search "Turn Windows features on or off" → enable "Virtual Machine Platform" and "Windows Subsystem for Linux"
 
-### Port 3000 already in use
-Edit `.env` and change `APP_PORT=3001`, then restart: `docker compose up -d`
+### Port 3100 already in use
+Edit `.env` and change `APP_PORT=3101`, then restart: `docker compose up -d`
 
 ### App shows "Cannot connect to database"
 ```powershell
@@ -273,9 +273,9 @@ docker compose up -d
 
 | Container | Port | Purpose |
 |-----------|------|---------|
-| `abccare-postgres` | 5432 | PostgreSQL database — stores all patient data |
+| `abccare-postgres` | 5433 | PostgreSQL database — stores all patient data |
 | `abccare-ollama` | 11434 | Local AI — powers the Health Assistant and OCR |
-| `abccare-app` | 3000 | The web application (Node.js + React) |
+| `abccare-app` | 3100 | The web application (Node.js + React) |
 
 ---
 
@@ -303,7 +303,7 @@ abccare/
 - The `.env` file contains secrets — **never share it or commit it to Git**
 - The `uploads/` folder contains patient data — back it up regularly
 - Change all default passwords after first login
-- For clinic network access, configure your router to forward port 3000 to this machine's local IP
+- For clinic network access, configure your router to forward port 3100 to this machine's local IP
 
 ---
 

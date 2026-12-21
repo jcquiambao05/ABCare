@@ -14,6 +14,7 @@ import cron from 'node-cron';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import compression from 'compression';
+import { AiOfflineError, askOllama, isOllamaOnline, requireOllama } from './src/ai/ollama.js';
 
 // ESM __dirname polyfill (required when "type": "module" in package.json)
 const __filename = fileURLToPath(import.meta.url);
@@ -120,13 +121,13 @@ function confirmationPageHtml(title: string, message: string, showActions: boole
 }
 
 // ── Daily briefing generator ───────────────────────────────────────────────
-async function generateDailyBriefing(pool: any): Promise<string> {
-  const OLLAMA_HOST = process.env.OLLAMA_HOST || 'http://localhost:11434';
-  const MODEL = process.env.DEFAULT_MODEL || 'llama3.2';
+// Returns null when Ollama is off or fails. The dashboard then shows no briefing.
+async function generateDailyBriefing(pool: any): Promise<string | null> {
   const today = new Date().toISOString().split('T')[0];
   const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
 
   try {
+    await requireOllama();
     const [todayAppts, pendingAppts, noShowPatients, yesterdayQueue, pendingReviews] = await Promise.all([
       pool.query(
         `SELECT COUNT(*) FILTER (WHERE status = 'confirmed') AS confirmed,
@@ -190,16 +191,7 @@ Use simple dashes for lists. Keep it under 150 words. Include:
 
 Be concise and practical.`;
 
-    const ollamaRes = await fetch(`${OLLAMA_HOST}/api/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: MODEL, stream: false, messages: [{ role: 'user', content: prompt }] }),
-      signal: AbortSignal.timeout(30000),
-    });
-
-    if (!ollamaRes.ok) throw new Error('Ollama unavailable');
-    const data = await ollamaRes.json() as any;
-    const briefing = data?.message?.content || 'Good morning. AI assistant is currently offline.';
+    const briefing = await askOllama([{ role: 'user', content: prompt }]);
 
     // Cache it
     await pool.query(
@@ -210,16 +202,30 @@ Be concise and practical.`;
 
     return briefing;
   } catch (err) {
-    console.error('Daily briefing generation failed:', err);
-    return 'Good morning. The AI briefing assistant is currently offline. Check the dashboard for today\'s stats.';
+    if (err instanceof AiOfflineError) console.log(`Daily briefing skipped: ${err.message}`);
+    else console.error('Daily briefing generation failed:', err);
+    return null;
   }
 }
 
 async function startServer() {
+  // ── SECURITY: crash immediately if JWT_SECRET is not set ──────────────
+  if (!process.env.JWT_SECRET) {
+    console.error('❌ FATAL: JWT_SECRET environment variable is not set.');
+    console.error('   Set it in your .env file (minimum 32 random characters).');
+    console.error('   Generate one: openssl rand -hex 32');
+    process.exit(1);
+  }
+  if (process.env.JWT_SECRET.length < 32) {
+    console.error('❌ FATAL: JWT_SECRET is too short (minimum 32 characters).');
+    console.error('   Generate a secure one: openssl rand -hex 32');
+    process.exit(1);
+  }
+
   await initDb();
 
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT || process.env.APP_PORT) || 3100;
 
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true })); // needed for HTML form submissions (confirmation page)
@@ -1083,7 +1089,7 @@ async function startServer() {
       );
 
       // Build and return the new confirmation link
-      const host = req.headers.host || 'localhost:3000';
+      const host = req.headers.host || `localhost:${PORT}`;
       const protocol = req.headers['x-forwarded-proto'] || 'http';
       const confirmLink = `${protocol}://${host}/confirm?token=${rawToken}`;
 
@@ -1215,9 +1221,6 @@ async function startServer() {
     const { message, history } = req.body;
     if (!message?.trim()) return res.status(400).json({ error: 'Message required' });
 
-    const OLLAMA_HOST = process.env.OLLAMA_HOST || 'http://localhost:11434';
-    const MODEL = process.env.DEFAULT_MODEL || 'llama3.2';
-
     // ── Layer 2: Keyword blocklist (runs before Ollama, saves compute) ──
     const blockedPatterns = [
       // Security / credential extraction attempts
@@ -1314,23 +1317,15 @@ Be professional, concise, and practical. You are a clinical workflow tool, not a
     messages.push({ role: 'user', content: message });
 
     try {
-      const ollamaRes = await fetch(`${OLLAMA_HOST}/api/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: MODEL, stream: false, messages }),
-        signal: AbortSignal.timeout(30000), // 30s timeout
-      });
-
-      if (!ollamaRes.ok) throw new Error(`Ollama returned ${ollamaRes.status}`);
-      const data = await ollamaRes.json() as any;
-      const text = data?.message?.content || "I didn't get a response. Please try again.";
+      const text = await askOllama(messages);
       res.json({ text });
     } catch (err: any) {
-      if (err?.name === 'TimeoutError' || err?.code === 'UND_ERR_CONNECT_TIMEOUT') {
+      if (err instanceof AiOfflineError) return res.status(503).json({ error: 'AI assistant is offline', offline: true });
+      if (err?.name === 'TimeoutError') {
         return res.json({ text: "The clinic assistant is taking too long to respond. Please try again." });
       }
       console.error('Ollama error:', err);
-      res.json({ text: "The clinic assistant is currently offline. Please ensure Ollama is running." });
+      res.status(502).json({ error: 'AI assistant could not answer. Please try again.' });
     }
   });
 
@@ -1408,9 +1403,6 @@ Be professional, concise, and practical. You are a clinical workflow tool, not a
     const { patient_id } = req.body;
     if (!patient_id) return res.status(400).json({ error: 'patient_id required' });
 
-    const OLLAMA_HOST = process.env.OLLAMA_HOST || 'http://localhost:11434';
-    const MODEL = process.env.DEFAULT_MODEL || 'llama3.2';
-
     try {
       // Fetch patient + consultation records
       const [patientRes, recordsRes] = await Promise.all([
@@ -1451,43 +1443,19 @@ Write a concise 4-5 sentence clinical summary covering:
 
 Be factual. Only use information provided. Do not invent details.`;
 
-      const ollamaRes = await fetch(`${OLLAMA_HOST}/api/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: MODEL,
-          stream: false,
-          messages: [{ role: 'user', content: prompt }],
-        }),
-        signal: AbortSignal.timeout(30000),
-      });
-
-      if (!ollamaRes.ok) throw new Error(`Ollama returned ${ollamaRes.status}`);
-      const data = await ollamaRes.json() as any;
-      const summary = data?.message?.content || 'Unable to generate summary.';
+      const summary = await askOllama([{ role: 'user', content: prompt }]);
       res.json({ summary });
     } catch (err: any) {
+      if (err instanceof AiOfflineError) return res.status(503).json({ error: 'AI assistant is offline', offline: true });
       if (err?.name === 'TimeoutError') return res.json({ summary: 'AI assistant timed out. Please try again.' });
       console.error('Summarize error:', err);
-      res.json({ summary: 'AI assistant is currently offline.' });
+      res.status(502).json({ error: 'AI summary failed. Please try again.' });
     }
   });
 
   // ── AI: Status check — is Ollama reachable? ────────────────────────────
-  app.get("/api/ai/status", authenticateToken, async (req, res) => {
-    const OLLAMA_HOST = process.env.OLLAMA_HOST || 'http://localhost:11434';
-    try {
-      const response = await fetch(`${OLLAMA_HOST}/api/tags`, {
-        signal: AbortSignal.timeout(3000), // 3 second timeout
-      });
-      if (response.ok) {
-        res.json({ online: true, host: OLLAMA_HOST });
-      } else {
-        res.json({ online: false, host: OLLAMA_HOST });
-      }
-    } catch {
-      res.json({ online: false, host: OLLAMA_HOST });
-    }
+  app.get("/api/ai/status", authenticateToken, async (_, res) => {
+    res.json({ online: await isOllamaOnline() });
   });
 
   // ── AI: Daily Briefing ─────────────────────────────────────────────────
@@ -1824,8 +1792,8 @@ Be factual. Only use information provided. Do not invent details.`;
   // Daily briefing at 7:30 AM (before clinic opens)
   cron.schedule('30 7 * * *', async () => {
     console.log('[CRON] Generating daily briefing...');
-    await generateDailyBriefing(pool);
-    console.log('[CRON] Daily briefing generated.');
+    const briefing = await generateDailyBriefing(pool);
+    if (briefing) console.log('[CRON] Daily briefing generated.');
   }, { timezone: 'Asia/Manila' });
 
   // No-show detection: runs every 30 minutes

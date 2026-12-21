@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Send, Loader2, MessageCircle, HelpCircle, ChevronDown, ChevronUp, Sparkles, WifiOff } from 'lucide-react';
 import { api } from '../lib/api';
 import { FAQ_DATA, type FaqCategory } from '../data/faq';
@@ -59,14 +59,14 @@ export default function ChatPage({ token }: { token: string }) {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isLoading]);
 
-  // Check if Ollama AI is reachable on mount
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch('/api/ai/status', { signal: controller.signal, headers: { Authorization: `Bearer ${token}` } })
-      .then(r => setAiOnline(r.ok))
+  // Ask the server if Ollama is running
+  const checkAi = useCallback(() => {
+    api('/api/ai/status', {}, token)
+      .then(data => setAiOnline(data.online === true))
       .catch(() => setAiOnline(false));
-    return () => controller.abort();
   }, [token]);
+
+  useEffect(() => { checkAi(); }, [checkAi]);
 
   // Auto-switch to FAQ if AI is offline and user hasn't started chatting
   useEffect(() => {
@@ -77,7 +77,7 @@ export default function ChatPage({ token }: { token: string }) {
 
   const send = async (messageText?: string) => {
     const text = (messageText || input).trim();
-    if (!text || isLoading) return;
+    if (!text || isLoading || aiOnline === false) return;
     setConversationStarted(true);
     setMessages(m => [...m, { role: 'user', text }]);
     setInput('');
@@ -92,7 +92,8 @@ export default function ChatPage({ token }: { token: string }) {
       }, token);
       setMessages(m => [...m, { role: 'model', text: data.text }]);
     } catch {
-      setMessages(m => [...m, { role: 'model', text: 'The AI assistant is currently offline. Switch to the FAQ tab for quick answers.' }]);
+      setMessages(m => [...m, { role: 'model', text: 'The AI assistant could not answer. Try again, or use the FAQ tab for quick answers.' }]);
+      checkAi();
     } finally {
       setIsLoading(false);
     }
@@ -142,7 +143,7 @@ export default function ChatPage({ token }: { token: string }) {
           {/* Tab switcher */}
           <div className="flex bg-zinc-100 rounded-xl p-1 gap-1">
             <button
-              onClick={() => setTab('chat')}
+              onClick={() => { setTab('chat'); checkAi(); }}
               className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
                 tab === 'chat' ? 'bg-white text-zinc-900 shadow-sm' : 'text-zinc-500 hover:text-zinc-700'
               }`}
@@ -171,9 +172,9 @@ export default function ChatPage({ token }: { token: string }) {
                   <div>
                     <p className="text-xs font-semibold text-amber-800">AI assistant is offline</p>
                     <p className="text-xs text-amber-700 mt-0.5">
-                      Ollama is not running on this computer. You can still type questions below — switch to the
+                      AI chat is off because Ollama is not running. The rest of the app works normally. Use the
                       <button onClick={() => setTab('faq')} className="underline font-medium mx-1">FAQ tab</button>
-                      for instant offline answers.
+                      for answers.
                     </p>
                   </div>
                 </div>
@@ -225,13 +226,13 @@ export default function ChatPage({ token }: { token: string }) {
                 value={input}
                 onChange={e => setInput(e.target.value)}
                 onKeyDown={e => e.key === 'Enter' && !e.shiftKey && send()}
-                placeholder="Ask about patients, queue, procedures, or how to use the app..."
-                disabled={isLoading}
+                placeholder={aiOnline === false ? 'AI chat is off' : 'Ask about patients, queue, procedures, or how to use the app...'}
+                disabled={isLoading || aiOnline === false}
                 className="flex-1 px-4 py-2.5 bg-zinc-100 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500/20 text-sm disabled:opacity-60 text-zinc-900 placeholder:text-zinc-400"
               />
               <button
                 onClick={() => send()}
-                disabled={isLoading || !input.trim()}
+                disabled={isLoading || aiOnline === false || !input.trim()}
                 className="p-2.5 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white rounded-xl transition-colors flex-shrink-0"
               >
                 <Send className="w-4 h-4" />

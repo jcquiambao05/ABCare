@@ -114,6 +114,9 @@ fi
 chmod 600 "$INSTALL_DIR/.env"
 log ".env permissions set to 600"
 
+APP_PORT=$(sed -n 's/^APP_PORT=\([0-9]*\).*/\1/p' "$INSTALL_DIR/.env" | tail -1)
+APP_PORT=${APP_PORT:-3100}
+
 # ============================================================
 # STEP 5 — Build and Start Docker Containers
 # ============================================================
@@ -127,8 +130,8 @@ log "Docker containers started"
 # Wait for app to be ready
 info "Waiting for app to start..."
 for i in {1..30}; do
-  if curl -sf http://localhost:3000/api/health > /dev/null 2>&1; then
-    log "App is running on port 3000"
+  if curl -sf http://localhost:$APP_PORT/api/health > /dev/null 2>&1; then
+    log "App is running on port $APP_PORT"
     break
   fi
   sleep 2
@@ -159,7 +162,7 @@ server {
 
     # Proxy to Node.js app
     location / {
-        proxy_pass http://localhost:3000;
+        proxy_pass http://localhost:$APP_PORT;
         proxy_http_version 1.1;
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection 'upgrade';
@@ -180,7 +183,7 @@ server {
 
     # Health check (allow direct)
     location /api/health {
-        proxy_pass http://localhost:3000/api/health;
+        proxy_pass http://localhost:$APP_PORT/api/health;
     }
 }
 EOF
@@ -223,8 +226,8 @@ ufw allow ssh
 ufw allow 80/tcp
 ufw allow 443/tcp
 # Block direct access to app port from outside (Nginx handles it)
-ufw deny 3000/tcp
-ufw deny 5432/tcp
+ufw deny "$APP_PORT/tcp"
+ufw deny 5433/tcp
 ufw --force enable
 log "Firewall configured (SSH, HTTP, HTTPS only)"
 
@@ -313,7 +316,7 @@ echo "╔═══════════════════════�
 echo "║           DEPLOYMENT COMPLETE                ║"
 echo "╚══════════════════════════════════════════════╝"
 echo ""
-log "App health: $(curl -sf http://localhost:3000/api/health || echo 'FAILED')"
+log "App health: $(curl -sf http://localhost:$APP_PORT/api/health || echo 'FAILED')"
 log "Nginx: $(systemctl is-active nginx)"
 log "Docker: $(systemctl is-active docker)"
 log "Fail2Ban: $(systemctl is-active fail2ban)"

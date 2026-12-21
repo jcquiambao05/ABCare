@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS admin_users (
   reset_token_expiry    TIMESTAMPTZ,
   reset_token_created_at TIMESTAMPTZ,
   password_changed_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  password_must_change  BOOLEAN DEFAULT FALSE,
 
   -- OAuth
   google_id             TEXT UNIQUE,
@@ -239,7 +240,7 @@ CREATE INDEX IF NOT EXISTS idx_appt_status     ON appointments(status);
 -- ============================================================
 
 -- Super Admin: username=adminabcare  password=Admin@ABCare2026
-INSERT INTO admin_users (id, email, name, display_name, password_hash, role, mfa_enabled, failed_login_attempts, created_at)
+INSERT INTO admin_users (id, email, name, display_name, password_hash, role, mfa_enabled, failed_login_attempts, password_must_change, created_at)
 VALUES (
   'superadmin-001',
   'adminabcare@abclinic.local',
@@ -247,7 +248,7 @@ VALUES (
   'Super Admin',
   '$2b$12$C2OVqQFQJc38IJ.dw.NBhOXf3/kZtcL4InN5oBcqhA36X4LgsYftC',
   'superadmin',
-  FALSE, 0, NOW()
+  FALSE, 0, TRUE, NOW()
 ) ON CONFLICT (id) DO UPDATE SET
   role = 'superadmin',
   password_hash = '$2b$12$C2OVqQFQJc38IJ.dw.NBhOXf3/kZtcL4InN5oBcqhA36X4LgsYftC',

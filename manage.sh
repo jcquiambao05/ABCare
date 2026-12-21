@@ -37,7 +37,7 @@ env_value() {
 }
 
 APP_PORT="${APP_PORT:-$(env_value APP_PORT)}"
-APP_PORT="${APP_PORT:-3000}"
+APP_PORT="${APP_PORT:-3100}"
 APP_URL="http://localhost:${APP_PORT}"
 
 # Docker Compose, always run against this project's compose file.
@@ -323,6 +323,7 @@ cmd_dev() {
 
   cd "$SCRIPT_DIR"
   export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+  export PORT="$APP_PORT"
   # setsid gives the app its own process group, so dev-stop can end exactly this one
   setsid nohup npm run dev > "$DEV_LOG" 2>&1 < /dev/null &
   echo $! > "$PID_FILE"
