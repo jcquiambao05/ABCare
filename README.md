@@ -145,6 +145,7 @@ psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -f database/full_sc
 |------|---------|
 | `database/full_schema.sql` | All 20 tables, indexes and default accounts. Docker loads it on first start |
 | `database/seed_demo_data.sql` | Fictional demo patients |
+| `database/seed_demo_activity.sql` | Fictional visits, appointments and records that fill the dashboard. Run it after `seed_demo_data.sql`. Run it again to refresh the dates |
 | `database/patient_verification_migration.sql` | Changes for databases created before patient verification was added |
 
 ## Roles
