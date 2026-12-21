@@ -20,6 +20,10 @@ const BASE = 'inline-flex items-center justify-center gap-1.5 shrink-0 whitespac
   + 'font-medium cursor-pointer transition duration-150 ease-out '
   + 'disabled:opacity-50 disabled:cursor-not-allowed [&_svg]:size-4 [&_svg]:shrink-0';
 
+/** The same look for links, such as "Call" and "Open file" */
+export const buttonClass = (variant: keyof typeof VARIANTS = 'secondary', size: keyof typeof SIZES = 'md') =>
+  `${BASE} ${VARIANTS[variant]} ${SIZES[size]}`;
+
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: keyof typeof VARIANTS;
   size?: keyof typeof SIZES;

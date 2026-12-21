@@ -82,51 +82,61 @@ const initDb = async () => {
 };
 
 // ── Confirmation page HTML template ───────────────────────────────────────
-function confirmationPageHtml(title: string, message: string, showActions: boolean, token?: string, doctorName?: string): string {
-  const actions = showActions && token ? `
-    <form method="POST" action="/api/appointments/confirm" style="display:flex;flex-direction:column;gap:12px;margin-top:24px;">
-      <input type="hidden" name="token" value="${token}">
-      <button type="submit" name="action" value="confirmed"
-        style="padding:14px;background:#10b981;color:white;border:none;border-radius:12px;font-size:16px;font-weight:600;cursor:pointer;">
-        ✓ Yes, I'll be there
-      </button>
-      <button type="submit" name="action" value="cancelled"
-        style="padding:14px;background:#f3f4f6;color:#374151;border:1px solid #d1d5db;border-radius:12px;font-size:16px;cursor:pointer;">
-        ✗ Cancel appointment
-      </button>
-    </form>
-    <p style="margin-top:16px;font-size:12px;color:#9ca3af;">Need to reschedule? Please call the clinic directly.</p>
-  ` : '';
-
+// Pages opened from a link outside the app. Same colors and sizes as src/components/index.css.
+function publicPageHtml(title: string, body: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ABC Clinic — ${title}</title>
+  <title>${title} | ABCare OmniFlow</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f9fafb; margin: 0; padding: 20px; }
-    .card { max-width: 420px; margin: 40px auto; background: white; border-radius: 16px; padding: 32px; box-shadow: 0 4px 24px rgba(0,0,0,0.08); }
-    .logo { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; }
-    .logo-icon { width: 40px; height: 40px; background: #10b981; border-radius: 10px; display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 18px; }
-    h1 { font-size: 20px; font-weight: 700; color: #111827; margin: 0 0 8px; }
-    p { color: #6b7280; font-size: 15px; line-height: 1.6; margin: 0; }
-    .doctor { margin-top: 16px; padding: 12px; background: #f0fdf4; border-radius: 10px; font-size: 14px; color: #065f46; }
+    * { box-sizing: border-box; }
+    body { font: 14px/1.5 "Inter Variable", Inter, system-ui, sans-serif; background: #F8FAFC; color: #0F172A; margin: 0; padding: 48px 16px; }
+    main { max-width: 420px; margin: 0 auto; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 10px; padding: 32px; }
+    .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; font-size: 15px; font-weight: 600; }
+    .mark { width: 32px; height: 32px; border-radius: 8px; background: #047857; color: #FFFFFF; display: flex; align-items: center; justify-content: center; }
+    h1 { font-size: 24px; line-height: 1.25; font-weight: 600; margin: 0 0 8px; }
+    p { color: #475569; margin: 0 0 16px; }
+    strong { color: #0F172A; font-weight: 600; }
+    label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; }
+    input { width: 100%; height: 44px; padding: 0 12px; border: 1px solid #E2E8F0; border-radius: 6px; font: inherit; margin-bottom: 16px; }
+    button { width: 100%; height: 44px; border: 1px solid #047857; border-radius: 6px; background: #047857; color: #FFFFFF; font: inherit; font-weight: 500; cursor: pointer; }
+    button:hover { background: #065F46; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    button.secondary { background: #FFFFFF; color: #0F172A; border-color: #E2E8F0; margin-top: 8px; }
+    button.secondary:hover { background: #F8FAFC; }
+    :focus-visible { outline: 2px solid #047857; outline-offset: 2px; }
+    a { color: #065F46; font-weight: 500; }
+    .note { padding: 10px 12px; border: 1px solid #E2E8F0; border-radius: 8px; margin-bottom: 16px; font-size: 13px; }
+    .error { background: #FEF2F2; border-color: #FECACA; color: #991B1B; }
+    .success { background: #ECFDF5; border-color: #D1FAE5; color: #065F46; }
+    .small { font-size: 12px; margin: 16px 0 0; color: #64748B; }
   </style>
 </head>
 <body>
-  <div class="card">
-    <div class="logo">
-      <div class="logo-icon">A</div>
-      <strong style="font-size:16px;color:#111827;">ABC MD Medical Clinic</strong>
-    </div>
-    <h1>${title}</h1>
-    <p>${message}</p>
-    ${doctorName ? `<div class="doctor">👨‍⚕️ Doctor: ${doctorName}</div>` : ''}
-    ${actions}
-  </div>
+  <main>
+    <div class="brand"><span class="mark" aria-hidden="true">A</span>ABC MD Medical Clinic</div>
+    ${body}
+  </main>
 </body>
 </html>`;
+}
+
+const escapeText = (value: string) => value.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+
+function confirmationPageHtml(title: string, message: string, showActions: boolean, token?: string, doctorName?: string): string {
+  return publicPageHtml(title, `
+    <h1>${title}</h1>
+    <p>${message}</p>
+    ${doctorName ? `<p class="note">Doctor: <strong>${escapeText(doctorName)}</strong></p>` : ''}
+    ${showActions && token ? `
+    <form method="POST" action="/api/appointments/confirm">
+      <input type="hidden" name="token" value="${escapeText(token)}">
+      <button type="submit" name="action" value="confirmed">Yes, I will be there</button>
+      <button type="submit" name="action" value="cancelled" class="secondary">Cancel the appointment</button>
+    </form>
+    <p class="small">To reschedule, please call the clinic.</p>` : ''}`);
 }
 
 // ── Daily briefing generator ───────────────────────────────────────────────
@@ -1091,70 +1101,90 @@ async function startServer() {
 
       res.json({ success: true, confirm_link: confirmLink });
     } catch (err) { res.status(500).json({ error: (err as Error).message }); }
-  });  // ── Dashboard stats ────────────────────────────────────────────────────
+  });
+
+  // ── Dashboard stats ────────────────────────────────────────────────────
+  // Every number of a request comes from the same days, in the clinic's time zone
   app.get("/api/dashboard/stats", authenticateToken, requireRole('staff','admin'), async (req, res) => {
     try {
-      const today = new Date().toISOString().split('T')[0];
-      const weekAgo = new Date(Date.now() - 7*86400000).toISOString().split('T')[0];
-      const monthAgo = new Date(Date.now() - 30*86400000).toISOString().split('T')[0];
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' }); // YYYY-MM-DD
+      const shift = (day: string, days: number) => new Date(Date.parse(day) + days * 86400000).toISOString().slice(0, 10);
+      const lengthOf = (first: string, last: string) => Math.round((Date.parse(last) - Date.parse(first)) / 86400000) + 1;
 
-      const { range, from, to } = req.query as Record<string, string>;
-      let filterFrom = monthAgo;
-      let filterTo = today;
-      if (range === 'today') { filterFrom = today; filterTo = today; }
-      else if (range === 'week') { filterFrom = weekAgo; filterTo = today; }
-      else if (from && to) { filterFrom = from; filterTo = to; }
+      const { range, from: customFrom, to: customTo } = req.query as Record<string, string>;
+      let from = `${today.slice(0, 8)}01`;
+      let to = today;
+      let prevFrom: string;
+      let prevTo: string;
+      if (customFrom || customTo) {
+        const isDay = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d ?? '') && !Number.isNaN(Date.parse(d));
+        if (!isDay(customFrom) || !isDay(customTo) || customFrom > customTo || lengthOf(customFrom, customTo) > 366) {
+          return res.status(400).json({ error: 'Choose a start and an end date, at most one year apart' });
+        }
+        from = customFrom; to = customTo;
+        prevTo = shift(from, -1); prevFrom = shift(prevTo, 1 - lengthOf(from, to));
+      } else if (range === 'today') {
+        from = today;
+        prevFrom = prevTo = shift(today, -1);
+      } else if (range === 'week') {
+        from = shift(today, -((new Date(today).getUTCDay() + 6) % 7)); // Monday
+        prevFrom = shift(from, -7); prevTo = shift(to, -7);
+      } else {
+        // The same days of the month before, so a month that just started is not compared with a full one
+        const lastOfPrevious = shift(from, -1);
+        prevFrom = `${lastOfPrevious.slice(0, 8)}01`;
+        const sameDay = shift(prevFrom, lengthOf(from, to) - 1);
+        prevTo = sameDay < lastOfPrevious ? sameDay : lastOfPrevious;
+      }
 
-      const [todayQ, weekQ, monthQ, totalP, pendingR, recentP, noShowStats, atRisk] = await Promise.all([
-        pool.query(`SELECT COUNT(*) FROM queue WHERE queued_date = $1`, [today]),
-        pool.query(`SELECT COUNT(*) FROM queue WHERE queued_date >= $1`, [weekAgo]),
-        pool.query(`SELECT COUNT(*) FROM queue WHERE queued_date >= $1 AND queued_date <= $2`, [filterFrom, filterTo]),
-        pool.query(`SELECT COUNT(*) FROM patients`),
-        pool.query(`SELECT COUNT(*) FROM consultation_records WHERE reviewed = false`),
-        pool.query(`SELECT * FROM patients WHERE created_at::date >= $1 AND created_at::date <= $2 ORDER BY created_at DESC LIMIT 10`, [filterFrom, filterTo]),
-        // No-show stats for this month
+      const appointmentsIn = (first: string, last: string) => pool.query(`
+        SELECT COUNT(*) FILTER (WHERE status = 'no_show')::int AS no_shows, COUNT(*)::int AS total
+        FROM appointments
+        WHERE status IN ('confirmed','attended','no_show','cancelled') AND appointment_date BETWEEN $1::date AND $2::date
+      `, [first, last]);
+
+      const [visits, appts, prevAppts, pending, atRisk] = await Promise.all([
+        // A patient counts as seen once the doctor called them in
         pool.query(`
-          SELECT
-            COUNT(*) FILTER (WHERE status = 'no_show') AS no_show_count,
-            COUNT(*) FILTER (WHERE status IN ('confirmed','attended','no_show','cancelled')) AS total_appointments,
-            COUNT(*) FILTER (WHERE status = 'attended') AS attended_count,
-            COUNT(*) FILTER (WHERE status = 'pending') AS pending_count
-          FROM appointments
-          WHERE appointment_date >= $1 AND appointment_date <= $2
-        `, [filterFrom, filterTo]),
-        // At-risk patients: 2+ no-shows
+          SELECT queued_date::text AS day, COUNT(*)::int AS count FROM queue
+          WHERE status <> 'waiting' AND queued_date BETWEEN $1::date AND $2::date GROUP BY queued_date
+        `, [prevFrom, to]),
+        appointmentsIn(from, to),
+        appointmentsIn(prevFrom, prevTo),
         pool.query(`
-          SELECT p.id, p.full_name, p.contact_number,
-                 COUNT(*) AS no_show_count,
-                 MAX(a.appointment_date) AS last_no_show
-          FROM appointments a
-          JOIN patients p ON p.id = a.patient_id
-          WHERE a.status = 'no_show'
+          SELECT COUNT(*)::int AS count, (ARRAY_AGG(c.patient_id ORDER BY c.date, c.created_at))[1] AS next_patient
+          FROM consultation_records c JOIN patients p ON p.id = c.patient_id
+          WHERE c.reviewed = false AND p.archived = false
+        `),
+        pool.query(`
+          SELECT p.id, p.full_name, p.contact_number, COUNT(*)::int AS no_show_count, MAX(a.appointment_date)::text AS last_no_show
+          FROM appointments a JOIN patients p ON p.id = a.patient_id
+          WHERE a.status = 'no_show' AND p.archived = false AND a.appointment_date BETWEEN $1::date AND $2::date
           GROUP BY p.id, p.full_name, p.contact_number
           HAVING COUNT(*) >= 2
-          ORDER BY no_show_count DESC
-          LIMIT 5
-        `),
+          ORDER BY no_show_count DESC, last_no_show DESC
+          LIMIT 10
+        `, [shift(today, -90), today]),
       ]);
 
-      const ns = noShowStats.rows[0];
-      const total = parseInt(ns.total_appointments) || 0;
-      const noShowCount = parseInt(ns.no_show_count) || 0;
+      const byDay = new Map<string, number>(visits.rows.map((r: any) => [r.day, r.count]));
+      const daysOf = (first: string, last: string) => Array.from({ length: lengthOf(first, last) }, (_, i) => {
+        const day = shift(first, i);
+        return { day, count: byDay.get(day) ?? 0 };
+      });
+      const sum = (days: { count: number }[]) => days.reduce((n, d) => n + d.count, 0);
+      const rate = ({ no_shows, total }: { no_shows: number; total: number }) => (total ? Math.round((no_shows / total) * 100) : null);
+      const dailyVisits = daysOf(from, to);
 
       res.json({
-        todayVisits: parseInt(todayQ.rows[0].count),
-        weekVisits: parseInt(weekQ.rows[0].count),
-        monthVisits: parseInt(monthQ.rows[0].count),
-        totalPatients: parseInt(totalP.rows[0].count),
-        pendingReviews: parseInt(pendingR.rows[0].count),
-        recentPatients: recentP.rows,
-        noShowStats: {
-          noShowCount,
-          totalAppointments: total,
-          attendedCount: parseInt(ns.attended_count) || 0,
-          pendingCount: parseInt(ns.pending_count) || 0,
-          noShowRate: total > 0 ? Math.round((noShowCount / total) * 100) : 0,
-        },
+        range: { from, to },
+        previous: { from: prevFrom, to: prevTo },
+        patientsSeen: { value: sum(dailyVisits), previous: sum(daysOf(prevFrom, prevTo)) },
+        appointments: { value: appts.rows[0].total, previous: prevAppts.rows[0].total },
+        noShowRate: { value: rate(appts.rows[0]), previous: rate(prevAppts.rows[0]) },
+        pendingReviews: pending.rows[0].count,
+        nextReviewPatientId: pending.rows[0].next_patient,
+        dailyVisits,
         atRiskPatients: atRisk.rows,
       });
     } catch (err) { res.status(500).json({ error: (err as Error).message }); }
@@ -1477,38 +1507,8 @@ Be factual. Only use information provided. Do not invent details.`;
   app.get("/reset-password", async (req, res) => {
     const { token } = req.query as { token: string };
 
-    const pageHtml = (title: string, body: string) => `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ABCare OmniFlow — ${title}</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f9fafb; margin: 0; padding: 20px; }
-    .card { max-width: 420px; margin: 40px auto; background: white; border-radius: 16px; padding: 32px; box-shadow: 0 4px 24px rgba(0,0,0,0.08); }
-    .logo { width: 40px; height: 40px; background: #10b981; border-radius: 10px; display: flex; align-items: center; justify-content: center; color: white; font-weight: bold; font-size: 18px; margin-bottom: 20px; }
-    h1 { font-size: 20px; font-weight: 700; color: #111827; margin: 0 0 8px; }
-    p { color: #6b7280; font-size: 15px; line-height: 1.6; margin: 0 0 16px; }
-    input { width: 100%; padding: 12px 14px; border: 1px solid #d1d5db; border-radius: 10px; font-size: 15px; outline: none; box-sizing: border-box; margin-bottom: 12px; }
-    input:focus { border-color: #10b981; box-shadow: 0 0 0 3px rgba(16,185,129,0.1); }
-    button { width: 100%; padding: 13px; background: #10b981; color: white; border: none; border-radius: 10px; font-size: 15px; font-weight: 600; cursor: pointer; }
-    button:hover { background: #059669; }
-    .error { color: #dc2626; background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; padding: 12px; font-size: 14px; margin-bottom: 12px; }
-    .success { color: #065f46; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 10px; padding: 12px; font-size: 14px; margin-bottom: 12px; }
-    .hint { font-size: 12px; color: #9ca3af; margin-top: 8px; }
-    a { color: #10b981; text-decoration: none; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="logo">A</div>
-    ${body}
-  </div>
-</body>
-</html>`;
-
     if (!token) {
-      return res.send(pageHtml('Invalid Link', '<h1>Invalid Link</h1><p>This password reset link is invalid. Please request a new one from the login page.</p><p><a href="/">← Back to login</a></p>'));
+      return res.send(publicPageHtml('Invalid Link', '<h1>Invalid Link</h1><p>This password reset link is invalid. Please request a new one from the sign in page.</p><p><a href="/">Back to sign in</a></p>'));
     }
 
     // Validate token exists and is not expired
@@ -1519,25 +1519,27 @@ Be factual. Only use information provided. Do not invent details.`;
         [tokenHash]
       );
       if (!r.rows[0]) {
-        return res.send(pageHtml('Link Expired', '<h1>Link Expired</h1><p>This password reset link has expired or already been used. Please request a new one.</p><p><a href="/">← Back to login</a></p>'));
+        return res.send(publicPageHtml('Link Expired', '<h1>Link Expired</h1><p>This password reset link has expired or already been used. Please request a new one.</p><p><a href="/">Back to sign in</a></p>'));
       }
     } catch {
-      return res.send(pageHtml('Error', '<h1>Something went wrong</h1><p>Please try again or contact your administrator.</p>'));
+      return res.send(publicPageHtml('Error', '<h1>Something went wrong</h1><p>Please try again or contact your administrator.</p>'));
     }
 
     // Serve the reset form
-    res.send(pageHtml('Reset Password', `
+    res.send(publicPageHtml('Reset Password', `
       <h1>Set New Password</h1>
-      <p>Enter your new password below. It must be at least 8 characters.</p>
-      <div id="msg"></div>
+      <p>Use at least 12 characters, with an uppercase letter, a lowercase letter, a number and a special character.</p>
+      <div id="msg" role="status"></div>
       <form id="resetForm">
-        <input type="hidden" id="token" value="${token}">
-        <input type="password" id="password" placeholder="New password (min 8 chars)" required minlength="8" autocomplete="new-password">
-        <input type="password" id="confirm" placeholder="Confirm new password" required minlength="8" autocomplete="new-password">
-        <p class="hint" id="matchHint" style="display:none;color:#dc2626;">Passwords do not match</p>
+        <input type="hidden" id="token" value="${escapeText(token)}">
+        <label for="password">New password</label>
+        <input type="password" id="password" required minlength="12" autocomplete="new-password">
+        <label for="confirm">Confirm new password</label>
+        <input type="password" id="confirm" required minlength="12" autocomplete="new-password">
+        <p class="note error" id="matchHint" role="alert" style="display:none">The passwords do not match.</p>
         <button type="submit" id="submitBtn">Set New Password</button>
       </form>
-      <p style="margin-top:16px;font-size:13px;"><a href="/">← Back to login</a></p>
+      <p class="small"><a href="/">Back to sign in</a></p>
       <script>
         const form = document.getElementById('resetForm');
         const pw = document.getElementById('password');
@@ -1553,7 +1555,7 @@ Be factual. Only use information provided. Do not invent details.`;
         form.addEventListener('submit', async (e) => {
           e.preventDefault();
           if (pw.value !== conf.value) { hint.style.display = 'block'; return; }
-          btn.disabled = true; btn.textContent = 'Saving...';
+          btn.disabled = true; btn.textContent = 'Saving';
           try {
             const res = await fetch('/api/auth/reset-password', {
               method: 'POST',
@@ -1562,15 +1564,15 @@ Be factual. Only use information provided. Do not invent details.`;
             });
             const data = await res.json();
             if (res.ok) {
-              msg.innerHTML = '<div class="success">✓ Password reset successfully! Redirecting to login...</div>';
+              msg.innerHTML = '<div class="note success">Your password was changed. Opening the sign in page.</div>';
               form.style.display = 'none';
               setTimeout(() => window.location.href = '/', 2500);
             } else {
-              msg.innerHTML = '<div class="error">' + (data.error || 'Failed to reset password') + '</div>';
+              msg.innerHTML = '<div class="note error">' + (data.error || 'Failed to reset password') + '</div>';
               btn.disabled = false; btn.textContent = 'Set New Password';
             }
           } catch {
-            msg.innerHTML = '<div class="error">Network error. Please try again.</div>';
+            msg.innerHTML = '<div class="note error">Network error. Please try again.</div>';
             btn.disabled = false; btn.textContent = 'Set New Password';
           }
         });
@@ -1605,7 +1607,7 @@ Be factual. Only use information provided. Do not invent details.`;
         return res.send(confirmationPageHtml('Link Expired', 'This confirmation link has expired. Please call the clinic to reschedule.', false));
       }
 
-      const dateStr = new Date(record.appointment_date + 'T12:00:00').toLocaleDateString('en-PH', {
+      const dateStr = new Date(record.appointment_date).toLocaleDateString('en-PH', {
         weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
       });
       const timeStr = record.appointment_time ? record.appointment_time.slice(0, 5) : '';
@@ -1681,7 +1683,7 @@ Be factual. Only use information provided. Do not invent details.`;
       // Return success HTML page
       if (action === 'confirmed') {
         return res.send(confirmationPageHtml(
-          'Appointment Confirmed ✓',
+          'Appointment confirmed',
           'Thank you! Your appointment has been confirmed. We look forward to seeing you.',
           false
         ));

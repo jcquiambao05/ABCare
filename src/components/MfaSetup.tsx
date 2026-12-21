@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Loader2, Smartphone } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
+import { AuthHeading } from './AuthLayout';
+import { AuthenticatorKey, CodeInput } from './AuthFields';
+import { Button, Notice, Skeleton, Spinner } from './ui';
 
 interface Props {
   setupToken: string;
@@ -50,56 +53,19 @@ export default function MfaSetup({ setupToken, onDone, onBack }: Props) {
   };
 
   return (
-    <div className="p-8">
-      <div className="text-center mb-6">
-        <div className="inline-flex items-center justify-center w-14 h-14 bg-emerald-50 rounded-2xl mb-3">
-          <Smartphone className="w-7 h-7 text-emerald-600" />
-        </div>
-        <h2 className="text-xl font-bold text-slate-900 mb-1">Set Up Authenticator</h2>
-        <p className="text-slate-500 text-sm">Every account needs an authenticator app. Scan this QR code with Google Authenticator, Authy or Microsoft Authenticator, then enter the 6-digit code.</p>
-      </div>
-
-      {error && (
-        <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2">
-          <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />
-          <p className="text-sm text-red-600">{error}</p>
-        </div>
-      )}
-
-      {qrCode && (
-        <>
-          <div className="flex justify-center mb-4">
-            <img src={qrCode} alt="MFA QR Code" className="w-48 h-48" />
-          </div>
-          <div className="mb-5 p-3 bg-slate-50 rounded-xl border border-slate-200">
-            <p className="text-xs text-slate-500 mb-1">Can't scan? Enter this key manually:</p>
-            <p className="text-xs font-mono text-emerald-600 break-all">{secret}</p>
-          </div>
-        </>
-      )}
-
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <input
-          type="text"
-          inputMode="numeric"
-          aria-label="Verification code"
-          value={mfaCode}
-          onChange={e => setMfaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-          required
-          className="w-full px-4 py-4 bg-slate-50 border border-slate-200 text-slate-900 text-center text-2xl font-mono tracking-widest rounded-xl focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 outline-none"
-          placeholder="000000"
-        />
-        <button
-          type="submit"
-          disabled={isLoading || !qrCode || mfaCode.length !== 6}
-          className="w-full py-3.5 bg-emerald-500 hover:bg-emerald-600 text-white font-semibold rounded-xl transition-all disabled:opacity-50 flex items-center justify-center gap-2"
-        >
-          {isLoading ? <><Loader2 className="w-5 h-5 animate-spin" /> Verifying...</> : 'Verify & Continue'}
-        </button>
-        <button type="button" onClick={onBack} className="w-full text-sm text-slate-500 hover:text-slate-900 transition-colors">
-          Back to login
-        </button>
+    <>
+      <Button variant="ghost" size="sm" className="-ml-3 self-start" onClick={onBack}><ArrowLeft />Back to sign in</Button>
+      <AuthHeading title="Set up your authenticator">
+        Scan the code with Google Authenticator, Authy or Microsoft Authenticator, then enter the 6-digit code it shows.
+      </AuthHeading>
+      {error && <Notice tone="danger">{error}</Notice>}
+      {qrCode ? <AuthenticatorKey qrCode={qrCode} manualKey={secret} /> : !error && <Skeleton className="h-64 w-full" />}
+      <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+        <CodeInput label="Verification code" value={mfaCode} onChange={setMfaCode} required />
+        <Button type="submit" variant="primary" size="lg" disabled={isLoading || !qrCode || mfaCode.length !== 6}>
+          {isLoading ? <><Spinner />Verifying…</> : 'Verify and continue'}
+        </Button>
       </form>
-    </div>
+    </>
   );
 }

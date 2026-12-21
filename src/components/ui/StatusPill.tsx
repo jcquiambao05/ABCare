@@ -4,6 +4,7 @@ const TONES = {
   success: { pill: 'bg-success-bg text-success-text', dot: 'bg-success-dot' },
   warning: { pill: 'bg-warning-bg text-warning-text', dot: 'bg-warning-dot' },
   info:    { pill: 'bg-info-bg text-info-text', dot: 'bg-info-dot' },
+  danger:  { pill: 'bg-danger-bg text-danger-text', dot: 'bg-danger-strong' },
   neutral: { pill: 'bg-muted-bg text-text-3', dot: 'bg-text-muted' },
 };
 

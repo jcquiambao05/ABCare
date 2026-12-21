@@ -1,5 +1,5 @@
-// ABCare OmniFlow — Static FAQ content
-// Fully offline — no API, no AI, no internet needed.
+// ABCare OmniFlow: static FAQ content
+// Works offline, without the AI and without internet.
 // Edit this file to update FAQ content for the clinic.
 
 export interface FaqItem {
@@ -9,52 +9,49 @@ export interface FaqItem {
 
 export interface FaqCategory {
   category: string;
-  icon: string; // emoji
   items: FaqItem[];
 }
 
 export const FAQ_DATA: FaqCategory[] = [
   {
     category: 'Queue',
-    icon: '🏥',
     items: [
       {
         q: 'How do I add a patient to today\'s queue?',
-        a: 'Go to the Queue page. On the left panel, search the patient\'s name. Click "+ Add" next to their name. They will appear in the queue list immediately.',
+        a: 'Open the Queue page. In “Add to queue”, search the name of the patient and click Add. The patient appears in the queue at once. Only staff can add patients to the queue.',
       },
       {
         q: 'How do I add a new patient who isn\'t in the system yet?',
-        a: 'On the Queue page, click "New Patient" at the top of the left panel. Fill in the patient details and save. They will be automatically added to the queue.',
+        a: 'On the Queue page, click New patient. Fill in the details and save. The patient is added to the queue automatically.',
       },
       {
-        q: 'What does "In Consultation" status mean?',
-        a: 'The doctor clicked "Call Next" for this patient. They are currently being seen. Only the Doctor/Admin role can mark them as Done.',
+        q: 'What does the "In consult" status mean?',
+        a: 'The doctor clicked Call next patient and is seeing this patient now. Only the doctor can mark the patient as Done.',
       },
       {
         q: 'Can I change the order of patients in the queue?',
-        a: 'Yes. If you are Staff, drag and drop the patient rows to reorder them. The positions update immediately.',
+        a: 'Yes, if you are staff. Drag a row to its new place, or open the menu of the row and choose Move up or Move down. The new order is saved at once.',
       },
       {
-        q: 'What is "Archive Day"?',
-        a: 'Archive Day closes the queue for today. Use this at the end of the clinic day to clear all entries. The data is saved but removed from the active queue view.',
+        q: 'What is "Archive day"?',
+        a: 'It clears the queue at the end of the clinic day. Staff find it in the menu at the top of the Queue page. The visits are kept for the dashboard.',
       },
     ],
   },
   {
     category: 'Appointments',
-    icon: '📅',
     items: [
       {
         q: 'Can I book an appointment on a Sunday?',
-        a: 'No. Sundays are closed days and are greyed out on the calendar. The doctor can also block specific weekdays via the Schedule tab on the Calendar page.',
+        a: 'No. The clinic is closed on Sundays, so those days cannot be selected. The doctor can also block other dates under Schedule on the Appointments page.',
       },
       {
         q: 'What happens to missed appointments?',
-        a: 'Every midnight, the system automatically marks confirmed appointments from past dates as "No-Show" if they were not marked as Attended.',
+        a: 'The system checks every 30 minutes. An appointment that is more than 30 minutes past its time and was not marked as attended becomes a No-show.',
       },
       {
         q: 'How do I mark a patient as attended?',
-        a: 'On the Calendar page, click the date, find the appointment in the right panel, and click "Mark Attended". This only appears for confirmed appointments on today or past dates.',
+        a: 'On the Appointments page, select the day. Find the appointment in the panel on the right and click Mark attended. The button shows only for confirmed appointments of today or earlier.',
       },
       {
         q: 'Can appointments repeat automatically?',
@@ -62,51 +59,49 @@ export const FAQ_DATA: FaqCategory[] = [
       },
       {
         q: 'How do I cancel an appointment?',
-        a: 'On the Calendar page, click the date, find the appointment, and click the trash icon. Confirm the cancellation in the prompt.',
+        a: 'On the Appointments page, select the day. Open the menu of the appointment, choose Cancel appointment and confirm.',
       },
     ],
   },
   {
-    category: 'Patient Records',
-    icon: '📋',
+    category: 'Patient records',
     items: [
       {
         q: 'What is the difference between Archive and Delete?',
-        a: 'Archive hides the patient from the directory but keeps all their records safe. They can be restored by the Super Admin. Permanently delete is only available to Super Admin and cannot be undone.',
+        a: 'Archive hides the patient from the patient list and keeps all records. The Super Admin can restore the patient. Only the Super Admin can delete a record permanently, and that cannot be undone.',
       },
       {
-        q: 'What does the blue Verified checkmark mean?',
-        a: 'The Doctor/Admin has confirmed that this patient\'s identity and information is accurate and complete. Staff can add patients but only the doctor can verify them.',
+        q: 'What does the Verified mark mean?',
+        a: 'The doctor confirmed that the information of this patient is accurate and complete. Staff can add patients, but only the doctor can verify them.',
       },
       {
         q: 'How do I upload a patient photo?',
-        a: 'Open the patient\'s detail panel. Click the camera icon or the photo area at the top. Select a JPEG, PNG, or WebP image (max 10MB).',
+        a: 'Open the record of the patient, choose Edit on the Overview tab and click Upload photo. Use a JPEG, PNG or WebP image of up to 10 MB.',
       },
       {
         q: 'Can I search for a patient?',
-        a: 'Yes. Use the search bar at the top of the Patient Directory. It searches by full name in real time.',
+        a: 'Yes. Click the search box at the top of any page or press Ctrl + K. You can search by name or phone number.',
       },
       {
-        q: 'What information is in the Medical History tab?',
-        a: 'Past medical conditions, maintenance medications, travel history, family history, and personal/social history. This is separate from consultation records.',
+        q: 'What information is in the History tab?',
+        a: 'Past medical conditions, maintenance medications, travel history, family history, and personal and social history. Consultations have their own tab.',
       },
     ],
   },
   {
-    category: 'Consultation Records',
-    icon: '🩺',
+    category: 'Consultations',
     items: [
       {
-        q: 'How do I add a new consultation record?',
-        a: 'Open the patient\'s detail panel. Go to the Consultations tab. Click "+ New Record". Fill in the date, clinical findings, and assessment/plan. Click Save.',
+        q: 'How do I add a consultation?',
+        a: 'Open the record of the patient and click Start consultation, fill in the form and save. Only staff can add consultations.',
       },
       {
-        q: 'What does "Mark as Reviewed" mean?',
-        a: 'Clicking Mark Reviewed sets the record as finalized. The timestamp is recorded. Once marked, the record is locked from further edits by staff.',
+        q: 'What does "Reviewed" mean?',
+        a: 'The consultation was marked as checked, and the date is saved with it. Consultations that are not marked yet show as pending.',
       },
       {
-        q: 'What are Doctor Notes?',
-        a: 'Doctor Notes are private notes only visible to the Doctor/Admin role. Staff members cannot see or edit this field. Use it for clinical impressions or instructions.',
+        q: 'What are doctor notes?',
+        a: 'Notes that only the doctor can see and edit. Use them for clinical impressions or instructions.',
       },
       {
         q: 'What vitals can I record?',
@@ -115,34 +110,32 @@ export const FAQ_DATA: FaqCategory[] = [
     ],
   },
   {
-    category: 'Accounts & Login',
-    icon: '🔐',
+    category: 'Accounts and sign in',
     items: [
       {
-        q: 'I can\'t log in — it says my account is locked.',
-        a: 'After 5 failed login attempts, the account is locked for 15 minutes. Wait and try again. If you forgot your password, use "Forgot Password" on the login screen.',
+        q: 'I can\'t sign in. It says my account is locked.',
+        a: 'After 5 failed attempts the account is locked for 15 minutes. Wait and try again. If you forgot your password, use Forgot password? on the sign in screen.',
       },
       {
         q: 'How do I reset my password?',
-        a: 'On the login page, click "Forgot Password". Enter your email. A 6-digit code will be sent to your email (expires in 10 minutes). Enter the code and set a new password.',
+        a: 'On the sign in screen, click Forgot password? and enter your email. You receive a 6-digit code that works for 10 minutes. Enter the code and set a new password.',
       },
       {
-        q: 'What is MFA / Two-Factor Authentication?',
-        a: 'MFA adds a second login step using a 6-digit code from Google Authenticator. It is optional but strongly recommended. Enable it in Settings after logging in.',
+        q: 'What is the authenticator code?',
+        a: 'It is a second sign in step with a 6-digit code from an authenticator app such as Google Authenticator. Every account needs it. If you lost your phone, ask the Super Admin to reset your authenticator.',
       },
       {
         q: 'How many accounts can be created?',
-        a: 'The system allows a maximum of 2 Staff accounts and 2 Doctor/Admin accounts. After that, the signup page shows "Registration Closed".',
+        a: 'At most 2 staff accounts and 2 doctor accounts. After that, the sign up page shows that registration is closed. The Super Admin approves each new account before it can sign in.',
       },
       {
         q: 'What is the difference between Staff and Admin?',
-        a: 'Staff can manage the patient directory, queue, and appointments. Admin (Doctor) can additionally access audit logs, verify patients, add custom procedures, and see doctor-only notes.',
+        a: 'Staff add patients and consultations and manage the queue and appointments. The doctor (Admin) calls patients from the queue, verifies patients, writes doctor notes and sees the audit log.',
       },
     ],
   },
   {
     category: 'System',
-    icon: '⚙️',
     items: [
       {
         q: 'Why is there no morning briefing on the dashboard?',

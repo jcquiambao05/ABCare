@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import type { LucideIcon } from 'lucide-react';
+import { WifiOff, type LucideIcon } from 'lucide-react';
+import { Button } from './Button';
 
 export function EmptyState({ icon: Icon, title, message, action, className = '' }: {
   icon?: LucideIcon;
@@ -19,5 +20,13 @@ export function EmptyState({ icon: Icon, title, message, action, className = '' 
       {message && <p className="mt-1 max-w-[360px] text-13 text-text-muted">{message}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
+  );
+}
+
+/** A list that could not be loaded */
+export function LoadError({ what, onRetry }: { what: string; onRetry: () => void }) {
+  return (
+    <EmptyState icon={WifiOff} title={`Could not load ${what}`} message="Check the connection to the server, then try again."
+      action={<Button onClick={onRetry}>Try again</Button>} />
   );
 }

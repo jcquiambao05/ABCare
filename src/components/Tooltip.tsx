@@ -1,42 +1,11 @@
-import React from 'react';
-
-interface TooltipProps {
-  text: string;
-  position?: 'right' | 'left' | 'top' | 'bottom';
-  className?: string;
-}
-
-/**
- * Tooltip — a small ? badge with hover explanation text.
- * Usage: <Tooltip text="What this field means" />
- * Inline next to any label: <label>BP <Tooltip text="Blood pressure..." /></label>
- */
-export function Tooltip({ text, position = 'right', className = '' }: TooltipProps) {
+/** A small ? that explains a field on hover or keyboard focus */
+export function Tooltip({ text }: { text: string }) {
   return (
-    <span className={`relative group inline-flex items-center ml-1 cursor-help align-middle ${className}`}>
-      {/* Badge */}
-      <span className="w-3.5 h-3.5 rounded-full bg-zinc-200 hover:bg-zinc-300 text-zinc-500
-                       text-[9px] flex items-center justify-center font-bold
-                       transition-colors flex-shrink-0 leading-none select-none">
-        ?
-      </span>
-
-      {/* Bubble — rendered into a portal-like fixed layer via absolute + z-50 */}
-      <span className={`
-        absolute z-50 hidden group-hover:flex
-        w-52 bg-zinc-900 text-white text-[11px] font-normal rounded-xl
-        px-3 py-2 shadow-2xl leading-relaxed pointer-events-none
-        ${position === 'right'  ? 'left-5 top-1/2 -translate-y-1/2' : ''}
-        ${position === 'left'   ? 'right-5 top-1/2 -translate-y-1/2' : ''}
-        ${position === 'top'    ? 'bottom-5 left-1/2 -translate-x-1/2' : ''}
-        ${position === 'bottom' ? 'top-5 left-1/2 -translate-x-1/2' : ''}
-      `}>
+    <span tabIndex={0} role="note" aria-label={text} className="group relative ml-1 inline-flex cursor-help rounded-full align-middle">
+      <span aria-hidden className="flex size-4 items-center justify-center rounded-full bg-muted-bg text-11 font-medium leading-none text-text-muted">?</span>
+      <span aria-hidden className="pointer-events-none absolute left-1/2 top-5 z-50 hidden w-52 -translate-x-1/2 rounded-panel border border-border
+        bg-surface px-3 py-2 text-12 font-normal text-text-2 shadow-pop group-hover:block group-focus-visible:block">
         {text}
-        {/* Arrow */}
-        {position === 'right'  && <span className="absolute -left-1 top-1/2 -translate-y-1/2 w-2 h-2 bg-zinc-900 rotate-45" />}
-        {position === 'left'   && <span className="absolute -right-1 top-1/2 -translate-y-1/2 w-2 h-2 bg-zinc-900 rotate-45" />}
-        {position === 'top'    && <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-zinc-900 rotate-45" />}
-        {position === 'bottom' && <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-zinc-900 rotate-45" />}
       </span>
     </span>
   );

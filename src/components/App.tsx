@@ -1,20 +1,16 @@
-import React, { lazy, useState, useEffect, useCallback } from 'react';
-import { Users, UserPlus, Search } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { lazy, useState, useEffect, useCallback } from 'react';
 import Login from './Login';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
 import PatientSearch from './PatientSearch';
 import LogoMark from './LogoMark';
-import PatientCard from './PatientCard';
+import PatientsPage from './PatientsPage';
 import LoginTransition from './LoginTransition';
 import ToastContainer from './ToastContainer';
 import LazyBoundary from './LazyBoundary';
-import { CabinetSkeleton } from './Skeleton';
 import { toast } from '../hooks/useToast';
-import { useQueueCount } from '../hooks/useQueueCount';
+import { useTodayQueue } from '../hooks/useTodayQueue';
 import { api } from '../lib/api';
-import { cabinetOf, compareNames } from '../lib/format';
 import type { Patient } from '../types/index';
 import {
   PreferencesContext,
@@ -46,10 +42,10 @@ export default function App() {
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [activeTab, setActiveTab] = useState('directory');
   const [patients, setPatients] = useState<Patient[]>([]);
-  const [patientsLoading, setPatientsLoading] = useState(false);
-  const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
+  const [patientsLoading, setPatientsLoading] = useState(true);
+  const [patientsFailed, setPatientsFailed] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
   const [isAddingPatient, setIsAddingPatient] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
@@ -58,13 +54,6 @@ export default function App() {
   const [showSignup, setShowSignup] = useState(false);
   const [mustChangePassword, setMustChangePassword] = useState(false);
   const [pendingChangeToken, setPendingChangeToken] = useState<string | null>(null);
-
-  // Listen for signup trigger from Login's SignupLink sub-component
-  useEffect(() => {
-    const handler = () => setShowSignup(true);
-    window.addEventListener('abccare:show-signup', handler);
-    return () => window.removeEventListener('abccare:show-signup', handler);
-  }, []);
 
   // Apply preferences to DOM whenever they change
   useEffect(() => { applyPreferences(preferences); }, [preferences]);
@@ -147,21 +136,22 @@ export default function App() {
     fetch('/api/auth/logout', { method: 'POST' }).catch(() => { /* the cookie expires with the session */ });
     localStorage.removeItem('mediflow_auth_token');
     setToken(null); setRole(null); setDisplayName(null); setIsAuthenticated(false);
-    setSelectedPatient(null); setIsExpanded(false); setShowSearch(false);
+    setPatients([]); setSelectedId(null); setIsExpanded(false); setShowSearch(false);
     setPreferences(defaultPreferences);
   };
 
   const fetchPatients = useCallback(async () => {
     if (!token) return;
     setPatientsLoading(true);
-    try { const data = await api('/api/patients', {}, token); setPatients(data); }
-    catch (err) { toast.error('Failed to load patient directory.'); }
+    try { const data = await api('/api/patients', {}, token); setPatients(data); setPatientsFailed(false); }
+    catch { setPatientsFailed(true); toast.error('Could not load the patient list.'); }
     finally { setPatientsLoading(false); }
   }, [token, role]);
 
   useEffect(() => { if (isAuthenticated && token) fetchPatients(); }, [isAuthenticated, token, fetchPatients]);
 
-  const queueCount = useQueueCount(token, activeTab);
+  const { queue, refreshQueue } = useTodayQueue(token, activeTab);
+  const selectedPatient = patients.find(p => p.id === selectedId) ?? null;
 
   const openSearch = useCallback(() => {
     setShowSearch(true);
@@ -181,13 +171,8 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isAuthenticated, openSearch]);
 
-  const filtered = patients.filter(p => p.full_name.toLowerCase().includes(searchQuery.toLowerCase()));
-  // Cabinet = first letter of the surname, patients inside it A to Z by surname
-  const grouped = [...filtered].sort((a, b) => compareNames(a.full_name, b.full_name)).reduce((acc, p) => {
-    (acc[cabinetOf(p.full_name)] ??= []).push(p);
-    return acc;
-  }, {} as Record<string, Patient[]>);
-  const cabinets = Object.keys(grouped).sort();
+  const openPage = (tab: string) => { setActiveTab(tab); setSelectedId(null); setIsExpanded(false); };
+  const openPatient = (id: string) => { setActiveTab('directory'); setSelectedId(id); setIsExpanded(false); };
 
   if (isLoading) return (
     <div role="status" className="flex min-h-screen flex-col items-center justify-center gap-3 bg-bg">
@@ -223,12 +208,12 @@ export default function App() {
       <div className="flex h-screen overflow-hidden bg-bg text-14 text-text">
         <Sidebar
           activeTab={activeTab}
-          setActiveTab={t => { setActiveTab(t); setSelectedPatient(null); setIsExpanded(false); }}
+          setActiveTab={openPage}
           onLogout={handleLogout}
           role={role}
           displayName={displayName}
           sidebarCompact={preferences.sidebarCompact}
-          queueCount={queueCount}
+          queueCount={queue && queue.filter(q => q.status !== 'done').length}
           onOpenSettings={() => setShowSettings(true)}
           onOpenAdmin={role === 'superadmin' ? () => setShowAdminPanel(true) : undefined}
         />
@@ -237,113 +222,35 @@ export default function App() {
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden pb-[88px] md:pb-0">
           <TopBar activeTab={activeTab} onSearch={openSearch} />
           {activeTab === 'directory' && (
-            <div className="flex-1 flex overflow-hidden relative">
-              {/* Patient list — hidden on mobile when a patient is selected */}
-              <motion.div
-                animate={{ width: isExpanded ? 0 : (selectedPatient ? '40%' : '100%'), opacity: isExpanded ? 0 : 1 }}
-                transition={{ duration: 0.35, ease: 'easeInOut' }}
-                className={`flex flex-col bg-zinc-100 overflow-hidden ${selectedPatient ? 'hidden md:flex' : 'flex'}`}
-                style={{ minWidth: 0 }}
-              >
-                {/* Header card */}
-                <div className="px-3 md:px-4 pt-3 md:pt-4 pb-2">
-                  <div className="bg-white rounded-2xl border border-zinc-200 shadow-sm px-4 md:px-5 py-3 flex items-center justify-between">
-                    <div>
-                      <h1 className="text-xl md:text-2xl font-bold tracking-tight">Patient Directory</h1>
-                      <p className="text-sm text-zinc-500">Organized A–Z</p>
-                    </div>
-                    <div className="flex gap-2">
-                      {role === 'staff' && (
-                        <>
-                          <button onClick={() => setIsAddingPatient(true)}
-                            className="bg-emerald-500 hover:bg-emerald-600 text-white px-2 md:px-3 py-2 rounded-xl flex items-center gap-1.5 text-sm font-medium">
-                            <UserPlus className="w-4 h-4" />
-                            <span className="hidden sm:inline">New Entry</span>
-                          </button>
-                        </>
-                      )}
-                      {role === 'superadmin' && (
-                        <span className="text-xs text-amber-600 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl font-medium">
-                          Read-only view
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Search card */}
-                <div className="px-3 md:px-4 pb-2">
-                  <div className="bg-white rounded-2xl border border-zinc-200 shadow-sm px-4 py-2.5">
-                    <div className="relative">
-                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
-                      <input value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="Search patients..."
-                        className="w-full pl-10 pr-4 py-2 bg-zinc-50 rounded-xl text-base outline-none focus:ring-2 focus:ring-emerald-500/20 border border-zinc-100" />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Patient list */}
-                <div className="flex-1 overflow-y-auto px-3 md:px-4 pb-3 md:pb-4 space-y-1.5">
-                  {patientsLoading ? (
-                    <>
-                      <CabinetSkeleton />
-                      <CabinetSkeleton />
-                    </>
-                  ) : cabinets.length === 0 ? (
-                    <div className="bg-white rounded-2xl border border-zinc-200 shadow-sm text-center py-16 text-zinc-400">
-                      <Users className="w-12 h-12 mx-auto mb-3 opacity-30" />
-                      <p>No patients found</p>
-                    </div>
-                  ) : cabinets.map(cab => (
-                    <div key={cab}>
-                      {/* Cabinet label */}
-                      <div className="flex items-center gap-2 px-1 py-1.5">
-                        <div className="w-5 h-5 bg-zinc-500 text-white rounded flex items-center justify-center text-[10px] font-bold">{cab}</div>
-                        <span className="text-xs font-bold text-zinc-400 uppercase tracking-widest">Cabinet {cab}</span>
-                      </div>
-                      {/* Cabinet card */}
-                      <div className="bg-white rounded-2xl border border-zinc-200 shadow-sm overflow-hidden divide-y divide-zinc-100">
-                        {grouped[cab].map(p => (
-                          <PatientCard key={p.id} patient={p} isSelected={selectedPatient?.id === p.id}
-                            onClick={() => { setSelectedPatient(p); setIsExpanded(false); }} />
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </motion.div>
-
-              <AnimatePresence>
-                {selectedPatient && (
-                  <motion.div
+            <div className="relative flex min-h-0 flex-1">
+              {/* Only hidden while the record is expanded, so its filters and page stay */}
+              <div className={isExpanded && selectedPatient ? 'hidden' : 'contents'}>
+                <PatientsPage token={token!} role={role} patients={patients} queue={queue} loading={patientsLoading} failed={patientsFailed}
+                  selectedId={selectedId} onSelect={p => setSelectedId(p.id)} onAdd={() => setIsAddingPatient(true)} onRefresh={fetchPatients} />
+              </div>
+              {selectedPatient && (
+                // Beside the table on wide screens, over it on small ones
+                <div className={`slide-in absolute inset-0 z-10 bg-surface lg:static lg:shrink-0 lg:border-l lg:border-border ${isExpanded ? 'lg:w-full' : 'lg:w-[440px]'}`}>
+                  <LazyBoundary><DetailPanel
                     key={selectedPatient.id}
-                    initial={{ x: '100%', opacity: 0 }}
-                    animate={{ x: 0, opacity: 1, width: isExpanded ? '100%' : '60%' }}
-                    exit={{ x: '100%', opacity: 0 }}
-                    transition={{ duration: 0.35, ease: 'easeInOut' }}
-                    className="absolute right-0 top-0 h-full bg-white shadow-xl z-10 w-full md:w-auto"
-                    style={{ minWidth: 0 }}
-                  >
-                    <LazyBoundary><DetailPanel
-                      patient={selectedPatient}
-                      token={token!}
-                      role={role}
-                      onClose={() => { setSelectedPatient(null); setIsExpanded(false); }}
-                      onRefresh={fetchPatients}
-                      isExpanded={isExpanded}
-                      onToggleExpand={() => setIsExpanded(e => !e)}
-                    /></LazyBoundary>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                    patient={selectedPatient}
+                    token={token!}
+                    role={role}
+                    onClose={() => { setSelectedId(null); setIsExpanded(false); }}
+                    onRefresh={fetchPatients}
+                    isExpanded={isExpanded}
+                    onToggleExpand={() => setIsExpanded(e => !e)}
+                  /></LazyBoundary>
+                </div>
+              )}
             </div>
           )}
 
           {/* key: a page that failed to load must not block the other pages */}
           {activeTab !== 'directory' && <LazyBoundary key={activeTab}>
-            {activeTab === 'queue' && token && <QueuePage token={token} role={role} />}
+            {activeTab === 'queue' && token && <QueuePage token={token} role={role} onQueueChanged={refreshQueue} onPatientsChanged={fetchPatients} />}
             {activeTab === 'calendar' && token && <CalendarPage token={token} role={role} />}
-            {activeTab === 'dashboard' && token && <DashboardPage token={token} />}
+            {activeTab === 'dashboard' && token && <DashboardPage token={token} role={role} displayName={displayName} queue={queue} onQueueChanged={refreshQueue} onOpenPage={openPage} onOpenPatient={openPatient} />}
             {activeTab === 'chat' && token && <ChatPage token={token} />}
             {activeTab === 'audit' && token && <AuditPage token={token} />}
           </LazyBoundary>}
@@ -355,15 +262,15 @@ export default function App() {
 
         {showSearch && (
           <PatientSearch patients={patients} onClose={() => setShowSearch(false)}
-            onSelect={p => { setShowSearch(false); setActiveTab('directory'); setSelectedPatient(p); setIsExpanded(false); }} />
+            onSelect={p => { setShowSearch(false); openPatient(p.id); }} />
         )}
 
         {showSettings && token && (
-          <LazyBoundary><SettingsPanel token={token} onClose={() => setShowSettings(false)} /></LazyBoundary>
+          <LazyBoundary><SettingsPanel token={token} displayName={displayName} onNameChanged={setDisplayName} onClose={() => setShowSettings(false)} /></LazyBoundary>
         )}
 
         {showAdminPanel && token && role === 'superadmin' && (
-          <LazyBoundary><AdminPanel token={token} onClose={() => setShowAdminPanel(false)} /></LazyBoundary>
+          <LazyBoundary><AdminPanel token={token} onPatientsChanged={fetchPatients} onClose={() => setShowAdminPanel(false)} /></LazyBoundary>
         )}
 
         {/* Global toast notifications */}

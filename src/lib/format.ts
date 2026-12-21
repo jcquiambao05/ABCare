@@ -99,3 +99,53 @@ export function compareNames(a: string | null | undefined, b: string | null | un
   return x.last.localeCompare(y.last, undefined, { sensitivity: 'base' })
     || x.given.join(' ').localeCompare(y.given.join(' '), undefined, { sensitivity: 'base' });
 }
+
+/** Surname alone, for small calendar labels */
+export function surnameOf(fullName: string | null | undefined): string {
+  return splitName(fullName).last || EMPTY;
+}
+
+/** "2026-12-21" in the clinic computer's time zone. toISOString would give yesterday before 8 AM in Manila. */
+export function localDay(value: DateInput = new Date()): string {
+  const date = toDate(value);
+  if (!date) return '';
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+/** "40 yrs" or a dash; the date of birth wins over the typed age */
+export function ageOf(patient: { date_of_birth?: string | null; age?: number | null }): number | null {
+  return calcAge(patient.date_of_birth) ?? patient.age ?? null;
+}
+
+export function photoUrl(path: string | null | undefined): string | null {
+  return path ? `/${path}` : null;
+}
+
+export function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? '' : 's'}`;
+}
+
+/** For text placed in the printed HTML pages */
+export function escapeHtml(value: unknown): string {
+  return String(value ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+}
+
+/** "9:30 AM" from "09:30" or "09:30:00" */
+export function formatTime(value: string | null | undefined): string {
+  const match = /^(\d{1,2}):(\d{2})/.exec(value ?? '');
+  if (!match) return EMPTY;
+  const hour = Number(match[1]);
+  return `${hour % 12 || 12}:${match[2]} ${hour < 12 ? 'AM' : 'PM'}`;
+}
+
+/** "Mar 20, 2026, 9:30 AM" */
+export function formatDateTime(value: DateInput): string {
+  const date = toDate(value);
+  return date ? `${formatDate(date)}, ${date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}` : EMPTY;
+}
+
+/** Address for a phone link, or null when there is no usable number */
+export function telLink(value: string | null | undefined): string | null {
+  const digits = (value ?? '').replace(/[^\d+]/g, '');
+  return digits.length >= 7 ? `tel:${digits}` : null;
+}

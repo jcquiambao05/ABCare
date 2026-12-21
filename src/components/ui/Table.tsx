@@ -3,7 +3,7 @@ import type { HTMLAttributes, KeyboardEvent, TableHTMLAttributes, TdHTMLAttribut
 /** Put it inside a Card. Scrolls sideways when the screen is narrower than the table. */
 export function Table({ className = '', ...props }: TableHTMLAttributes<HTMLTableElement>) {
   return (
-    <div className="overflow-x-auto rounded-[inherit]">
+    <div className="relative overflow-x-auto rounded-[inherit]">
       <table className={`w-full border-separate border-spacing-0 text-left text-14 text-text ${className}`} {...props} />
     </div>
   );

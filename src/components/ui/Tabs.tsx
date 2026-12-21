@@ -22,9 +22,9 @@ const STYLES = {
 };
 
 export function Tabs<T extends string>({ items, value, onChange, label, variant = 'segmented', className = '' }: {
-  items: TabItem<T>[];
+  items: TabItem<NoInfer<T>>[];
   value: T;
-  onChange: (id: T) => void;
+  onChange: (id: NoInfer<T>) => void;
   /** Names the group for screen readers */
   label: string;
   variant?: keyof typeof STYLES;
@@ -57,7 +57,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, variant 
               className={`shrink-0 whitespace-nowrap font-medium cursor-pointer transition-colors duration-150 ease-out
                 focus-visible:-outline-offset-2 ${styles.tab} ${active ? styles.active : styles.idle}`}>
               {item.label}
-              {item.count !== undefined && <span className="ml-1.5 text-text-muted">{item.count}</span>}
+              {item.count !== undefined && <span className="ml-1.5 text-text-3">{item.count}</span>}
             </button>
           );
         })}
