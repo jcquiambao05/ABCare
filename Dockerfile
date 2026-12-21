@@ -19,6 +19,8 @@ RUN npm ci --omit=dev && npm cache clean --force
 FROM node:20-alpine
 WORKDIR /app
 ENV NODE_ENV=production
+# The database stores clinic time. Without this, waiting times and log times are 8 hours off.
+ENV TZ=Asia/Manila
 # Fixed inside the container. The port on the host is APP_PORT in .env
 ENV PORT=3000
 
