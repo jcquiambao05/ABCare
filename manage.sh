@@ -1,321 +1,412 @@
 #!/bin/bash
 # ============================================================
 # ABCare OmniFlow — Management Script
-# Replaces: deploy_start.sh, deploy_stop.sh, deploy_restart.sh
-# Usage: bash manage.sh [start|stop|restart|status|logs|build]
+# Single entry point for setup, Docker, local dev and backups.
+# Usage: bash manage.sh help
+#
+# Safety rule: this script never kills a process by port or by name.
+# It only stops its own Docker project and the dev process it started.
 # ============================================================
-set -e
+set -eo pipefail
 
 GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RED='\033[0;31m'
 CYAN='\033[0;36m'; BOLD='\033[1m'; NC='\033[0m'
-SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd -P )"
+ENV_FILE="$SCRIPT_DIR/.env"
+BACKUP_DIR="$SCRIPT_DIR/backups"
+PID_FILE="$SCRIPT_DIR/.webapp_pid"
+DEV_LOG="$SCRIPT_DIR/.webapp_dev.log"
+KEEP_DAYS=7
 
-# Detect docker compose command (plugin vs standalone)
-if docker compose version &>/dev/null 2>&1; then
-  DC="docker compose"
-elif command -v docker-compose &>/dev/null; then
-  DC="docker-compose"
-else
-  echo -e "${RED}✗  Docker not found. Install Docker first.${NC}"; exit 1
-fi
+ok()   { echo -e "${GREEN}✓  $1${NC}"; }
+warn() { echo -e "${YELLOW}⚠  $1${NC}"; }
+info() { echo -e "${CYAN}   $1${NC}"; }
+die()  { echo -e "${RED}✗  $1${NC}" >&2; exit 1; }
 
-CMD="${1:-help}"
+banner() {
+  local line="━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  echo -e "${BOLD}${CYAN}${line}\n   ABCare OmniFlow — $1\n${line}${NC}"
+}
 
-case "$CMD" in
+# ── Shared helpers ─────────────────────────────────────────────────────────
 
-  start)
-    echo -e "${BOLD}${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    echo -e "${BOLD}${CYAN}   ABCare OmniFlow — Starting${NC}"
-    echo -e "${BOLD}${CYAN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+# Read one value from .env. Prints nothing if the file or key is missing.
+env_value() {
+  [ -f "$ENV_FILE" ] || return 0
+  sed -n "s/^$1=//p" "$ENV_FILE" | tail -1 | tr -d "\"'\r" | sed 's/[[:space:]]*\(#.*\)\{0,1\}$//'
+}
 
-    if [ ! -f "$SCRIPT_DIR/.env" ]; then
-      echo -e "${YELLOW}⚠  .env not found — copying from .env.example${NC}"
-      cp "$SCRIPT_DIR/.env.example" "$SCRIPT_DIR/.env"
-      echo -e "${YELLOW}   Edit .env before going to production!${NC}"
-    fi
+APP_PORT="${APP_PORT:-$(env_value APP_PORT)}"
+APP_PORT="${APP_PORT:-3000}"
+APP_URL="http://localhost:${APP_PORT}"
 
-    $DC -f "$SCRIPT_DIR/docker-compose.yml" up -d
+# Docker Compose, always run against this project's compose file.
+dc() {
+  if docker compose version &>/dev/null; then
+    docker compose -f "$SCRIPT_DIR/docker-compose.yml" "$@"
+  elif command -v docker-compose &>/dev/null; then
+    docker-compose -f "$SCRIPT_DIR/docker-compose.yml" "$@"
+  else
+    die "Docker Compose not found. Install Docker first: https://docs.docker.com/get-docker/"
+  fi
+}
 
-    echo -e "${CYAN}   Waiting for app to be ready...${NC}"
-    for i in {1..30}; do
-      if curl -sf http://localhost:3000/api/health > /dev/null 2>&1; then
-        echo ""
-        echo -e "${BOLD}${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-        echo -e "${BOLD}${GREEN}   ✓  ABCare OmniFlow is ready!${NC}"
-        echo -e "${BOLD}${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-        echo ""
-        echo -e "   ${BOLD}Open in browser:${NC}  http://localhost:3000"
-        echo -e "   ${BOLD}Stop:${NC}             bash manage.sh stop"
-        echo -e "   ${BOLD}Logs:${NC}             bash manage.sh logs"
-        echo ""
-        exit 0
-      fi
-      sleep 3
-    done
-    echo -e "${RED}✗  App did not start in time.${NC}"
-    echo "   Check logs: bash manage.sh logs"
-    exit 1
-    ;;
+service_running() {
+  [ -n "$(dc ps --status running -q "$1" 2>/dev/null)" ]
+}
 
-  stop)
-    echo "Stopping ABCare OmniFlow..."
-    $DC -f "$SCRIPT_DIR/docker-compose.yml" down
-    echo -e "${GREEN}✓  All services stopped.${NC}"
-    ;;
+port_in_use() {
+  (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+}
 
-  restart)
-    echo "Restarting ABCare OmniFlow..."
-    $DC -f "$SCRIPT_DIR/docker-compose.yml" down
+require_free_port() {
+  if port_in_use "$APP_PORT"; then
+    die "Port $APP_PORT is used by another program. Nothing was stopped. Set a free APP_PORT in .env and try again."
+  fi
+}
+
+new_secret() {
+  openssl rand -hex 32 2>/dev/null || od -An -tx1 -N32 /dev/urandom | tr -d ' \n'
+}
+
+# Create .env with random secrets on first use. Never changes an existing file.
+ensure_env() {
+  if [ -f "$ENV_FILE" ]; then return 0; fi
+  (
+    umask 077
+    sed -e "s/CHANGE_ME_generate_a_random_64_char_hex_string/$(new_secret)/" \
+        -e "s/CHANGE_ME_generate_another_random_64_char_hex_string/$(new_secret)/" \
+        "$SCRIPT_DIR/.env.example" > "$ENV_FILE"
+  )
+  ok ".env created with random secrets"
+  warn "Edit .env to add email, SMS and Google OAuth settings"
+}
+
+wait_healthy() {
+  info "Waiting for the app to be ready..."
+  for _ in {1..60}; do
+    if curl -sf -m 3 "$APP_URL/api/health" >/dev/null 2>&1; then return 0; fi
     sleep 2
-    bash "$0" start
-    ;;
+  done
+  return 1
+}
 
-  status)
-    echo "=== Container Status ==="
-    $DC -f "$SCRIPT_DIR/docker-compose.yml" ps
-    echo ""
-    echo "=== Health Check ==="
-    if curl -sf http://localhost:3000/api/health 2>/dev/null; then
-      echo -e "\n${GREEN}✓  App is healthy${NC}"
-    else
-      echo -e "${RED}✗  App is not responding${NC}"
+print_ready() {
+  echo ""
+  ok "ABCare OmniFlow is ready"
+  echo -e "   ${BOLD}Open in browser:${NC}  $APP_URL"
+  echo -e "   ${BOLD}Stop:${NC}             bash manage.sh $1"
+  echo -e "   ${BOLD}Logs:${NC}             $2"
+  echo ""
+}
+
+# ── Docker commands ────────────────────────────────────────────────────────
+
+cmd_setup() {
+  banner "First-time setup"
+  dc version >/dev/null || die "Docker is not available"
+  ensure_env
+  info "Building the app image (takes several minutes on first run)..."
+  dc build app
+  cmd_start
+  warn "Sign in with a default account and change every default password"
+}
+
+cmd_start() {
+  banner "Starting"
+  ensure_env
+  if ! service_running app; then require_free_port; fi
+  dc up -d
+  wait_healthy || die "App did not start in time. Check: bash manage.sh logs"
+  print_ready stop "bash manage.sh logs"
+}
+
+cmd_stop() {
+  dc down
+  ok "All services stopped"
+}
+
+cmd_status() {
+  echo "=== Container Status ==="
+  dc ps
+  echo ""
+  echo "=== Health Check ==="
+  if curl -sf -m 5 "$APP_URL/api/health"; then
+    echo ""; ok "App is healthy ($APP_URL)"
+  else
+    echo -e "${RED}✗  App is not responding on $APP_URL${NC}"
+  fi
+
+  echo ""
+  echo "=== Disk Usage ==="
+  local used avail total summary
+  read -r total avail used < <(df -hP "$SCRIPT_DIR" | awk 'NR==2 {sub("%","",$5); print $2, $4, $5}')
+  summary="Disk: ${used}% used (${avail} free of ${total})"
+  if   [ "$used" -ge 90 ]; then echo -e "${RED}✗  ${summary} — CRITICAL: clean up now!${NC}"
+  elif [ "$used" -ge 75 ]; then warn "${summary} — consider cleaning old backups"
+  else ok "$summary"
+  fi
+
+  echo ""
+  echo "=== Backup Status ==="
+  local latest
+  latest=$(find "$BACKUP_DIR" -maxdepth 1 -name 'db_*.sql.gz' 2>/dev/null | sort | tail -1)
+  if [ -n "$latest" ]; then
+    ok "Latest backup: $(basename "$latest") ($(du -h "$latest" | cut -f1))"
+    echo "   Database backups stored: $(find "$BACKUP_DIR" -maxdepth 1 -name 'db_*.sql.gz' | wc -l)"
+  else
+    warn "No backups found. Run: bash manage.sh backup"
+  fi
+}
+
+cmd_update() {
+  git -C "$SCRIPT_DIR" pull origin main
+  # exec: run the updated copy of this script, not the one already loaded
+  exec bash "$SCRIPT_DIR/manage.sh" rebuild
+}
+
+cmd_rebuild() {
+  dc build app
+  dc down
+  cmd_start
+}
+
+# ── Backup and restore ─────────────────────────────────────────────────────
+
+# Copy files into an ABCBACKUP folder on a mounted USB drive, if there is one.
+copy_to_usb() {
+  local dir
+  for dir in /media/*/ABCBACKUP /media/*/abcbackup /media/*/*/ABCBACKUP /media/*/*/abcbackup \
+             /mnt/*/ABCBACKUP /mnt/*/abcbackup /mnt/ABCBACKUP; do
+    if [ -d "$dir" ]; then
+      if cp "$@" "$dir/"; then ok "Copied to USB: $dir"
+      else warn "USB copy failed — check drive space and permissions"; fi
+      return 0
     fi
-    ;;
+  done
+  warn "No USB backup drive found. Create a folder named ABCBACKUP on the drive and plug it in."
+}
 
-  logs)
-    $DC -f "$SCRIPT_DIR/docker-compose.yml" logs -f --tail=100 app
-    ;;
+cmd_backup() {
+  service_running postgres || die "PostgreSQL container is not running. Start the app first."
+  umask 077   # backups contain patient data
+  mkdir -p "$BACKUP_DIR"
+  local stamp db uploads
+  stamp=$(date +%Y%m%d_%H%M%S)
+  db="$BACKUP_DIR/db_${stamp}.sql.gz"
+  uploads="$BACKUP_DIR/uploads_${stamp}.tar.gz"
+  # Write to .partial first so a failed backup never looks like a good one
+  trap 'rm -f "$BACKUP_DIR"/*.partial' EXIT
 
-  build)
-    echo "Rebuilding Docker image..."
-    $DC -f "$SCRIPT_DIR/docker-compose.yml" build --no-cache
-    echo -e "${GREEN}✓  Build complete. Run: bash manage.sh start${NC}"
-    ;;
+  info "Backing up database..."
+  dc exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > "$db.partial" \
+    || die "Database backup failed"
+  mv "$db.partial" "$db"
+  ok "Database: backups/$(basename "$db") ($(du -h "$db" | cut -f1))"
 
-  security)
-    bash "$SCRIPT_DIR/security-check.sh"
-    ;;
+  # Uploads live in a Docker volume, not in the project folder
+  info "Backing up patient files..."
+  dc cp app:/app/uploads - | gzip > "$uploads.partial" || die "Patient files backup failed"
+  mv "$uploads.partial" "$uploads"
+  ok "Patient files: backups/$(basename "$uploads") ($(du -h "$uploads" | cut -f1))"
 
-  update)
-    echo "Pulling latest code and restarting..."
-    git -C "$SCRIPT_DIR" pull origin main
-    bash "$0" build
-    bash "$0" restart
-    ;;
+  copy_to_usb "$db" "$uploads"
 
-  backup)
-    # ── Manual backup — run anytime ──────────────────────────────────────
-    BACKUP_DIR="${SCRIPT_DIR}/backups"
-    mkdir -p "$BACKUP_DIR"
-    DATE=$(date +%Y%m%d_%H%M%S)
+  if [ "${1:-}" = "--prune" ]; then
+    find "$BACKUP_DIR" -maxdepth 1 \( -name 'db_*.sql.gz' -o -name 'uploads_*.tar.gz' \) \
+      -mtime +"$KEEP_DAYS" -delete
+  fi
+  ok "Backup complete"
+}
 
-    # Check postgres container is running
-    if ! $DC -f "$SCRIPT_DIR/docker-compose.yml" ps postgres 2>/dev/null | grep -q "running\|Up"; then
-      echo -e "${RED}✗  PostgreSQL container is not running. Start the app first.${NC}"
-      exit 1
-    fi
+cmd_backup_list() {
+  if [ -z "$(find "$BACKUP_DIR" -maxdepth 1 -name '*.gz' 2>/dev/null)" ]; then
+    warn "No backups found. Run: bash manage.sh backup"
+    return 0
+  fi
+  echo -e "${BOLD}Backups in $BACKUP_DIR:${NC}"
+  (cd "$BACKUP_DIR" && du -h -- *.gz)
+  echo "Total size: $(du -sh "$BACKUP_DIR" | cut -f1)"
+}
 
-    echo -e "${CYAN}Creating database backup...${NC}"
-    DB_FILE="$BACKUP_DIR/db_${DATE}.sql"
-    $DC -f "$SCRIPT_DIR/docker-compose.yml" exec -T postgres \
-      pg_dump -U postgres postgres > "$DB_FILE"
+cmd_backup_setup() {
+  command -v crontab >/dev/null || die "crontab not found. Install cron first."
+  mkdir -p "$BACKUP_DIR"
+  local line
+  line="0 2 * * * /bin/bash '$SCRIPT_DIR/manage.sh' backup --prune >> '$BACKUP_DIR/backup.log' 2>&1 # abccare-backup"
+  # Replace any earlier abccare-backup entry, keep every other cron job
+  { crontab -l 2>/dev/null | grep -v 'abccare-backup' || true; echo "$line"; } | crontab -
+  ok "Daily backup scheduled at 2:00 AM"
+  echo "   Location:  $BACKUP_DIR"
+  echo "   Retention: $KEEP_DAYS days"
+  echo "   Log:       $BACKUP_DIR/backup.log"
+}
 
-    # Compress it
-    gzip "$DB_FILE"
-    DB_SIZE=$(du -sh "${DB_FILE}.gz" | cut -f1)
-    echo -e "${GREEN}✓  Database backup: backups/db_${DATE}.sql.gz (${DB_SIZE})${NC}"
+confirm_replace() {
+  warn "This will REPLACE the current $1 with: $(basename "$2")"
+  local answer
+  read -r -p "   Type YES to confirm: " answer
+  [ "$answer" = "YES" ] || { echo "Restore cancelled."; exit 0; }
+}
 
-    # Backup uploads folder if it exists
-    if [ -d "$SCRIPT_DIR/uploads" ] && [ "$(ls -A "$SCRIPT_DIR/uploads" 2>/dev/null)" ]; then
-      echo -e "${CYAN}Backing up uploads...${NC}"
-      UPLOADS_FILE="$BACKUP_DIR/uploads_${DATE}.tar.gz"
-      tar -czf "$UPLOADS_FILE" -C "$SCRIPT_DIR" uploads/ 2>/dev/null || true
-      UP_SIZE=$(du -sh "$UPLOADS_FILE" | cut -f1)
-      echo -e "${GREEN}✓  Uploads backup: backups/uploads_${DATE}.tar.gz (${UP_SIZE})${NC}"
-    fi
+cmd_restore() {
+  local file="${1:-}"
+  if [ -z "$file" ]; then
+    echo "Usage: bash manage.sh restore backups/<db_... or uploads_... file>"
+    cmd_backup_list
+    exit 1
+  fi
+  [ -f "$file" ] || file="$SCRIPT_DIR/$file"
+  [ -f "$file" ] || die "File not found: $file"
+  # Check the whole archive before touching current data
+  if [[ "$file" == *.gz ]]; then gzip -t "$file" || die "Backup file is damaged. Nothing was changed."; fi
 
-    echo ""
-    echo -e "${BOLD}Backup complete.${NC} Files saved to: ${SCRIPT_DIR}/backups/"
-    echo "Run 'bash manage.sh backup-list' to see all backups."
-    ;;
+  case "$(basename "$file")" in
+    *.tar.gz)
+      confirm_replace "patient files" "$file"
+      service_running app || die "App container is not running. Start the app first."
+      dc exec -T app sh -c 'find /app/uploads -mindepth 1 -delete'
+      dc exec -T app tar -xzf - -C /app < "$file"
+      ok "Patient files restored"
+      ;;
+    *.sql.gz|*.sql)
+      confirm_replace "database" "$file"
+      dc up -d --wait postgres
+      dc stop app
+      # One transaction: if any statement fails, the current data is kept
+      {
+        echo 'DROP SCHEMA public CASCADE;'
+        echo 'CREATE SCHEMA public AUTHORIZATION pg_database_owner;'
+        echo 'GRANT USAGE ON SCHEMA public TO PUBLIC;'
+        if [[ "$file" == *.gz ]]; then gzip -dc "$file"; else cat "$file"; fi
+      } | dc exec -T postgres sh -c \
+          'psql -q -v ON_ERROR_STOP=1 --single-transaction -U "$POSTGRES_USER" "$POSTGRES_DB"' >/dev/null \
+        || die "Restore failed. The previous data was kept. Start the app again: bash manage.sh start"
+      ok "Database restored"
+      cmd_start
+      ;;
+    *) die "Unknown backup type. Expected .sql, .sql.gz or .tar.gz" ;;
+  esac
+}
 
-  backup-list)
-    # ── List all backups with sizes ───────────────────────────────────────
-    BACKUP_DIR="${SCRIPT_DIR}/backups"
-    if [ ! -d "$BACKUP_DIR" ] || [ -z "$(ls -A "$BACKUP_DIR" 2>/dev/null)" ]; then
-      echo -e "${YELLOW}No backups found. Run: bash manage.sh backup${NC}"
-      exit 0
-    fi
-    echo ""
-    echo -e "${BOLD}Available Backups (${BACKUP_DIR}):${NC}"
-    echo "────────────────────────────────────────"
-    ls -lh "$BACKUP_DIR" | grep -v '^total' | awk '{print $5 "\t" $9}'
-    echo ""
-    TOTAL=$(du -sh "$BACKUP_DIR" | cut -f1)
-    echo "Total size: ${TOTAL}"
-    echo ""
-    ;;
+# ── Local development (Supabase + npm run dev) ─────────────────────────────
 
-  restore)
-    # ── Restore from a backup file ────────────────────────────────────────
-    # Usage: bash manage.sh restore backups/db_20260723_020000.sql.gz
-    BACKUP_FILE="${2:-}"
-    if [ -z "$BACKUP_FILE" ]; then
-      echo -e "${RED}Usage: bash manage.sh restore <backup_file>${NC}"
-      echo "Example: bash manage.sh restore backups/db_20260723_020000.sql.gz"
-      echo ""
-      echo "Available backups:"
-      ls "${SCRIPT_DIR}/backups/"*.sql.gz 2>/dev/null | xargs -I{} basename {} || echo "  None found"
-      exit 1
-    fi
+# True only if the saved PID is a process group started from this folder.
+# Guards against a reused PID that now belongs to another program.
+dev_running() {
+  local pid
+  [ -f "$PID_FILE" ] || return 1
+  pid=$(cat "$PID_FILE")
+  [[ "$pid" =~ ^[1-9][0-9]+$ ]] || return 1
+  [ "$(readlink "/proc/$pid/cwd" 2>/dev/null)" = "$SCRIPT_DIR" ] || return 1
+  [ "$(ps -o pgid= -p "$pid" | tr -d ' ')" = "$pid" ]
+}
 
-    # Resolve path relative to script dir if not absolute
-    [[ "$BACKUP_FILE" != /* ]] && BACKUP_FILE="${SCRIPT_DIR}/${BACKUP_FILE}"
+cmd_dev() {
+  banner "Local development"
+  if dev_running; then
+    ok "Already running: $APP_URL"
+    return 0
+  fi
+  rm -f "$PID_FILE"
+  require_free_port
+  command -v setsid >/dev/null || die "setsid not found. The dev command needs Linux."
+  [ -d "$SCRIPT_DIR/node_modules" ] || die "Dependencies missing. Run: npm install"
+  [ -f "$ENV_FILE" ] || die ".env missing. Run: cp .env.example .env"
 
-    if [ ! -f "$BACKUP_FILE" ]; then
-      echo -e "${RED}✗  File not found: ${BACKUP_FILE}${NC}"
-      exit 1
-    fi
+  if ! port_in_use 54322; then
+    command -v supabase >/dev/null || die "Supabase CLI not found: https://supabase.com/docs/guides/cli"
+    info "Starting Supabase..."
+    (cd "$SCRIPT_DIR" && supabase start) || die "Supabase failed to start"
+  fi
+  ok "Database port 54322 is open"
 
-    echo -e "${YELLOW}⚠  WARNING: This will REPLACE all current data with the backup.${NC}"
-    echo -e "${YELLOW}   File: $(basename "$BACKUP_FILE")${NC}"
-    echo ""
-    read -p "   Type YES to confirm restore: " CONFIRM
-    if [ "$CONFIRM" != "YES" ]; then
-      echo "Restore cancelled."
-      exit 0
-    fi
+  cd "$SCRIPT_DIR"
+  export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+  # setsid gives the app its own process group, so dev-stop can end exactly this one
+  setsid nohup npm run dev > "$DEV_LOG" 2>&1 < /dev/null &
+  echo $! > "$PID_FILE"
 
-    # Make sure postgres is running
-    if ! $DC -f "$SCRIPT_DIR/docker-compose.yml" ps postgres 2>/dev/null | grep -q "running\|Up"; then
-      echo -e "${CYAN}Starting PostgreSQL...${NC}"
-      $DC -f "$SCRIPT_DIR/docker-compose.yml" up -d postgres
-      sleep 5
-    fi
+  if ! wait_healthy; then
+    cmd_dev_stop
+    die "App did not respond in time. Check: $DEV_LOG"
+  fi
+  print_ready dev-stop "tail -f .webapp_dev.log"
+}
 
-    echo -e "${CYAN}Restoring database from backup...${NC}"
+cmd_dev_stop() {
+  if dev_running; then
+    local pid
+    pid=$(cat "$PID_FILE")
+    kill -TERM -- "-$pid"
+    for _ in {1..10}; do
+      kill -0 -- "-$pid" 2>/dev/null || break
+      sleep 0.5
+    done
+    if kill -0 -- "-$pid" 2>/dev/null; then kill -KILL -- "-$pid" 2>/dev/null || true; fi
+    ok "Dev app stopped"
+  else
+    warn "No dev app started by this script is running"
+  fi
+  rm -f "$PID_FILE"
 
-    # Drop and recreate database, then restore
-    $DC -f "$SCRIPT_DIR/docker-compose.yml" exec -T postgres \
-      psql -U postgres -c "DROP DATABASE IF EXISTS postgres_restore_temp;" 2>/dev/null || true
+  if [ "${1:-}" = "--all" ]; then
+    (cd "$SCRIPT_DIR" && supabase stop)
+    ok "Supabase stopped (data kept)"
+  fi
+}
 
-    # Decompress and pipe into psql
-    if [[ "$BACKUP_FILE" == *.gz ]]; then
-      gunzip -c "$BACKUP_FILE" | $DC -f "$SCRIPT_DIR/docker-compose.yml" exec -T postgres \
-        psql -U postgres postgres
-    else
-      $DC -f "$SCRIPT_DIR/docker-compose.yml" exec -T postgres \
-        psql -U postgres postgres < "$BACKUP_FILE"
-    fi
+cmd_help() {
+  cat <<HELP
 
-    echo -e "${GREEN}✓  Database restored from: $(basename "$BACKUP_FILE")${NC}"
-    echo ""
-    echo -e "${YELLOW}Restart the app to apply restored data:${NC}"
-    echo "   bash manage.sh restart"
-    ;;
+ABCare OmniFlow — Management Script
+Usage: bash manage.sh <command>
 
-  backup-setup)
-    # ── Install daily automatic backup cron job ───────────────────────────
-    BACKUP_SCRIPT="/opt/abccare-backup.sh"
-    BACKUP_DIR="${SCRIPT_DIR}/backups"
-    KEEP_DAYS=7
+Docker:
+  setup            First-time setup: create .env, build and start
+  start            Start all services
+  stop             Stop all services (data is kept)
+  restart          Stop, then start
+  status           Show containers, health, disk and backups
+  logs             Follow app logs (Ctrl+C to exit)
+  build            Rebuild the app image without cache
+  rebuild          Rebuild the app image and restart
+  update           git pull, rebuild and restart
 
-    echo -e "${CYAN}Installing automatic daily backup (2 AM)...${NC}"
+Backups:
+  backup           Back up the database and patient files
+  backup-list      List saved backups
+  backup-setup     Schedule a daily backup at 2:00 AM
+  restore <file>   Restore a database or patient files backup
 
-    # Write the backup script
-    cat > "$BACKUP_SCRIPT" << BSCRIPT
-#!/bin/bash
-# ABCare OmniFlow — Automated Daily Backup
-# Runs via cron at 2 AM. Do not edit manually.
-SCRIPT_DIR="${SCRIPT_DIR}"
-BACKUP_DIR="${BACKUP_DIR}"
-KEEP_DAYS=${KEEP_DAYS}
-DATE=\$(date +%Y%m%d_%H%M%S)
-LOG_FILE="/var/log/abccare-backup.log"
+Local development (Linux):
+  dev              Start Supabase and the app
+  dev-stop         Stop the app started by dev
+  dev-stop --all   Also stop Supabase
 
-mkdir -p "\$BACKUP_DIR"
+Other:
+  security         Check for secrets before a git push
 
-# Detect docker compose
-if docker compose version &>/dev/null 2>&1; then
-  DC="docker compose"
-elif command -v docker-compose &>/dev/null; then
-  DC="docker-compose"
-else
-  echo "[\$(date)] ERROR: Docker not found" >> "\$LOG_FILE"
-  exit 1
-fi
+HELP
+}
 
-# Check postgres is running
-if ! \$DC -f "\$SCRIPT_DIR/docker-compose.yml" ps postgres 2>/dev/null | grep -q "running\|Up"; then
-  echo "[\$(date)] WARN: PostgreSQL not running — skipping backup" >> "\$LOG_FILE"
-  exit 0
-fi
-
-# Database backup
-DB_FILE="\$BACKUP_DIR/db_\${DATE}.sql"
-if \$DC -f "\$SCRIPT_DIR/docker-compose.yml" exec -T postgres pg_dump -U postgres postgres > "\$DB_FILE"; then
-  gzip "\$DB_FILE"
-  echo "[\$(date)] OK: db_\${DATE}.sql.gz" >> "\$LOG_FILE"
-else
-  echo "[\$(date)] ERROR: pg_dump failed" >> "\$LOG_FILE"
-  rm -f "\$DB_FILE"
-  exit 1
-fi
-
-# Uploads backup
-if [ -d "\$SCRIPT_DIR/uploads" ] && [ -n "\$(ls -A "\$SCRIPT_DIR/uploads" 2>/dev/null)" ]; then
-  tar -czf "\$BACKUP_DIR/uploads_\${DATE}.tar.gz" -C "\$SCRIPT_DIR" uploads/ 2>/dev/null
-  echo "[\$(date)] OK: uploads_\${DATE}.tar.gz" >> "\$LOG_FILE"
-fi
-
-# Remove backups older than KEEP_DAYS
-find "\$BACKUP_DIR" -name "*.sql.gz"    -mtime +\${KEEP_DAYS} -delete
-find "\$BACKUP_DIR" -name "*.tar.gz"    -mtime +\${KEEP_DAYS} -delete
-
-echo "[\$(date)] Backup complete. Files in \$BACKUP_DIR" >> "\$LOG_FILE"
-BSCRIPT
-
-    chmod +x "$BACKUP_SCRIPT"
-
-    # Install cron job (runs at 2:00 AM daily)
-    CRON_LINE="0 2 * * * $BACKUP_SCRIPT >> /var/log/abccare-backup.log 2>&1"
-    # Remove any existing abccare backup cron entry first
-    (crontab -l 2>/dev/null | grep -v "abccare-backup") | crontab -
-    # Add the new entry
-    (crontab -l 2>/dev/null; echo "$CRON_LINE") | crontab -
-
-    echo -e "${GREEN}✓  Backup script installed: ${BACKUP_SCRIPT}${NC}"
-    echo -e "${GREEN}✓  Cron job scheduled: daily at 2:00 AM${NC}"
-    echo -e "${GREEN}✓  Backups saved to: ${BACKUP_DIR}/${NC}"
-    echo -e "${GREEN}✓  Retention: ${KEEP_DAYS} days${NC}"
-    echo -e "${GREEN}✓  Log file: /var/log/abccare-backup.log${NC}"
-    echo ""
-    echo "Run a test backup now:"
-    echo "   bash manage.sh backup"
-    echo ""
-    echo "Check backup log:"
-    echo "   tail -f /var/log/abccare-backup.log"
-    ;;
-
-  help|*)
-    echo ""
-    echo -e "${BOLD}ABCare OmniFlow — Management Script${NC}"
-    echo ""
-    echo "Usage: bash manage.sh [command]"
-    echo ""
-    echo "Commands:"
-    echo "  start          Start all services (Docker)"
-    echo "  stop           Stop all services"
-    echo "  restart        Stop then start"
-    echo "  status         Show container status + health"
-    echo "  logs           Tail app logs (Ctrl+C to exit)"
-    echo "  build          Rebuild Docker image (after code changes)"
-    echo "  security       Run security checks"
-    echo "  update         git pull + rebuild + restart"
-    echo "  backup         Create a manual backup right now"
-    echo "  backup-list    Show all saved backups with sizes"
-    echo "  backup-setup   Install daily 2 AM automatic backup cron"
-    echo "  restore <file> Restore database from a backup file"
-    echo ""
-    ;;
+case "${1:-help}" in
+  setup)          cmd_setup ;;
+  start)          cmd_start ;;
+  stop)           cmd_stop ;;
+  restart)        cmd_stop; cmd_start ;;
+  status)         cmd_status ;;
+  logs)           dc logs -f --tail=100 app ;;
+  build)          dc build --no-cache app; ok "Build complete. Run: bash manage.sh restart" ;;
+  rebuild)        cmd_rebuild ;;
+  update)         cmd_update ;;
+  backup)         cmd_backup "${2:-}" ;;
+  backup-list)    cmd_backup_list ;;
+  backup-setup)   cmd_backup_setup ;;
+  restore)        cmd_restore "${2:-}" ;;
+  dev)            cmd_dev ;;
+  dev-stop)       cmd_dev_stop "${2:-}" ;;
+  security)       exec bash "$SCRIPT_DIR/scripts/check-secrets.sh" ;;
+  help|-h|--help) cmd_help ;;
+  *)              cmd_help; die "Unknown command: $1" ;;
 esac

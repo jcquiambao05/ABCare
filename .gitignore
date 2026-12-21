@@ -320,6 +320,9 @@ config.local.json
 !config.example.json
 !database.example.yml
 
+# Script whose name matches *secret*
+!scripts/check-secrets.sh
+
 # Documentation that's safe
 !README.md
 !SETUP*.md

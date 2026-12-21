@@ -130,7 +130,7 @@ SMS_SENDER_NAME=ABCClinic
 ## Step 6 — Run the One-Command Setup
 
 ```powershell
-.\setup.ps1
+powershell -ExecutionPolicy Bypass -File scripts\setup-windows.ps1
 ```
 
 This script will:
@@ -287,8 +287,8 @@ abccare/
 ├── docker-compose.yml      ← All services configuration
 ├── .env                    ← Your secrets (never commit this)
 ├── .env.example            ← Template for .env
-├── setup.ps1               ← Windows one-command setup
-├── setup.sh                ← Linux/Mac one-command setup
+├── manage.sh               ← Linux setup, start, stop and backups
+├── scripts/                ← Windows setup, server deploy, DNS and secret check
 ├── database/
 │   └── full_schema.sql     ← Complete database schema (auto-runs on first start)
 ├── src/                    ← React frontend source

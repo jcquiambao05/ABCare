@@ -150,7 +150,7 @@ export const FAQ_DATA: FaqCategory[] = [
       },
       {
         q: 'How do I stop the web app?',
-        a: 'For Docker/production: run "bash manage.sh stop" in the terminal. For local testing: run "bash stop-mediflow.sh". The app restarts automatically when the server reboots.',
+        a: 'For Docker/production: run "bash manage.sh stop" in the terminal. For local testing: run "bash manage.sh dev-stop". The app restarts automatically when the server reboots.',
       },
       {
         q: 'How do I back up the patient data?',

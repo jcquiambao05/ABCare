@@ -3,7 +3,7 @@
 # ABCare OmniFlow — Ubuntu 22.04/24.04 LTS Production Deploy Script
 # Tested on Ubuntu 22.04 LTS (Jammy) and 24.04 LTS (Noble Numbat)
 # Run as root or with sudo on a fresh Ubuntu server
-# Usage: sudo bash deploy-ubuntu.sh
+# Usage: sudo bash scripts/deploy-ubuntu-server.sh
 # ============================================================
 
 set -e  # Exit on any error
@@ -27,7 +27,7 @@ echo ""
 
 # ── Require root ──────────────────────────────────────────
 if [ "$EUID" -ne 0 ]; then
-  err "Please run as root: sudo bash deploy-ubuntu.sh"
+  err "Please run as root: sudo bash scripts/deploy-ubuntu-server.sh"
 fi
 
 # ── Get domain/IP from user ───────────────────────────────
@@ -262,37 +262,9 @@ log "Fail2Ban configured"
 # STEP 10 — Automated Backups
 # ============================================================
 info "Step 10/10 — Setting up automated backups..."
-mkdir -p /opt/abccare-backups
-
-cat > /opt/abccare-backup.sh << 'BACKUP_SCRIPT'
-#!/bin/bash
-# ABCare OmniFlow — Automated Backup Script
-BACKUP_DIR="/opt/abccare-backups"
-DATE=$(date +%Y%m%d_%H%M%S)
-INSTALL_DIR="/opt/abccare"
-KEEP_DAYS=7
-
-mkdir -p "$BACKUP_DIR"
-
-# Database backup
-docker exec abccare-postgres pg_dump -U postgres postgres > "$BACKUP_DIR/db_$DATE.sql"
-gzip "$BACKUP_DIR/db_$DATE.sql"
-
-# Uploads backup
-tar -czf "$BACKUP_DIR/uploads_$DATE.tar.gz" -C "$INSTALL_DIR" uploads/ 2>/dev/null || true
-
-# Remove old backups
-find "$BACKUP_DIR" -name "*.sql.gz" -mtime +$KEEP_DAYS -delete
-find "$BACKUP_DIR" -name "*.tar.gz" -mtime +$KEEP_DAYS -delete
-
-echo "[$(date)] Backup completed: db_$DATE.sql.gz"
-BACKUP_SCRIPT
-
-chmod +x /opt/abccare-backup.sh
-
-# Schedule daily backup at 2 AM
-(crontab -l 2>/dev/null; echo "0 2 * * * /opt/abccare-backup.sh >> /var/log/abccare-backup.log 2>&1") | crontab -
-log "Daily backups scheduled at 2 AM → /opt/abccare-backups/"
+# Replaces the cron entry made by earlier versions of this script
+bash "$INSTALL_DIR/manage.sh" backup-setup
+log "Daily backups scheduled at 2 AM → $INSTALL_DIR/backups/"
 
 # ============================================================
 # Auto-restart on reboot
@@ -355,7 +327,7 @@ else
 fi
 echo ""
 echo "📋 Next steps:"
-echo "   1. Edit /opt/abccare/.env — add EMAIL_PASS, SMS_API_KEY"
+echo "   1. Edit $INSTALL_DIR/.env — add EMAIL_PASS, SMS_API_KEY"
 echo "   2. Change default passwords in the app"
 echo "   3. Review SECURITY-AUDIT.md for remaining issues"
 echo "   4. Run: docker compose logs -f  (to monitor)"
