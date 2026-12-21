@@ -1,5 +1,8 @@
-import React from 'react';
-import { Users, ListOrdered, BarChart2, MessageSquare, HistoryIcon, Activity, LogOut, Settings, Shield, CalendarDays } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { LogOut, Settings, Shield, type LucideIcon } from 'lucide-react';
+import { NAV_GROUPS } from '../lib/navigation';
+import LogoMark from './LogoMark';
+import { Avatar, IconButton } from './ui';
 
 interface Props {
   activeTab: string;
@@ -8,129 +11,108 @@ interface Props {
   role: string | null;
   displayName?: string | null;
   sidebarCompact?: boolean;
+  queueCount: number | null;
   onOpenSettings: () => void;
   onOpenAdmin?: () => void;
 }
 
-const nav = [
-  { id: 'directory', icon: Users, label: 'Directory' },
-  { id: 'queue', icon: ListOrdered, label: 'Queue' },
-  { id: 'calendar', icon: CalendarDays, label: 'Appointments' },
-  { id: 'dashboard', icon: BarChart2, label: 'Dashboard' },
-  { id: 'chat', icon: MessageSquare, label: 'Assistant' },
-  { id: 'audit', icon: HistoryIcon, label: 'Audit', adminOnly: true },
-];
+export default function Sidebar({ activeTab, setActiveTab, onLogout, role, displayName, sidebarCompact = false, queueCount, onOpenSettings, onOpenAdmin }: Props) {
+  // Audit log is for doctor/admin and super admin only
+  const canSeeAdminItems = role === 'admin' || role === 'superadmin';
+  const groups = NAV_GROUPS.map(g => ({ ...g, items: g.items.filter(i => !i.adminOnly || canSeeAdminItems) }));
+  const roleLabel = role === 'superadmin' ? 'Super Admin' : role === 'admin' ? 'Doctor · Admin' : 'Staff';
+  const name = displayName || roleLabel;
+  const badge = queueCount ? queueCount : null;
 
-export default function Sidebar({ activeTab, setActiveTab, onLogout, role, displayName, sidebarCompact = false, onOpenSettings, onOpenAdmin }: Props) {
-  // On desktop: compact mode hides labels (icon-only). On tablet (md): always icon-only.
-  const showLabels = !sidebarCompact;
-  // Filter nav items by role — audit is doctor/admin+ only
-  const visibleNav = nav.filter(item => !item.adminOnly || role === 'admin' || role === 'superadmin');
+  // Labels show from 1280px up, unless Settings has the compact sidebar on
+  const wide = sidebarCompact ? 'hidden' : 'hidden xl:block';
+  const narrow = sidebarCompact ? 'block' : 'xl:hidden';
+
+  const item = (id: string, label: string, Icon: LucideIcon, onClick: () => void, extra?: ReactNode) => {
+    const active = activeTab === id;
+    return (
+      <button key={id} type="button" title={label} aria-label={label} aria-current={active ? 'page' : undefined} onClick={onClick}
+        className={`relative flex w-full items-center gap-2.5 rounded-control px-2.5 py-2 text-14 font-medium cursor-pointer
+          transition-colors duration-150 ease-out ${sidebarCompact ? 'justify-center' : 'justify-center xl:justify-start'}
+          ${active ? 'bg-accent-soft text-accent-text' : 'text-text-3 hover:bg-muted-bg hover:text-text'}`}>
+        <Icon aria-hidden className="size-[18px] shrink-0" />
+        <span className={wide}>{label}</span>
+        {extra}
+      </button>
+    );
+  };
+
+  const queueBadge = badge && (
+    <>
+      <span title={`${badge} in today's queue`} className={`${wide} ml-auto rounded-full bg-muted-bg px-2 text-12 text-text-2`}>{badge}</span>
+      <span aria-hidden className={`${narrow} absolute -top-0.5 right-0 min-w-4 rounded-full border border-border bg-surface px-1 text-center text-11 leading-[1.3] text-text-2`}>{badge}</span>
+    </>
+  );
 
   return (
     <>
-      {/* ── Desktop / Tablet sidebar (hidden on mobile) ── */}
-      <div className={`hidden md:flex ${sidebarCompact ? 'w-20' : 'md:w-16 lg:w-72'} bg-zinc-950 text-zinc-400 h-screen flex-col border-r border-zinc-800 flex-shrink-0 transition-all duration-300`}>
-        {/* Logo */}
-        <div className="p-5 lg:p-7 flex items-center gap-3 text-white overflow-hidden">
-          <div className="w-9 h-9 bg-emerald-500 rounded-lg flex items-center justify-center flex-shrink-0">
-            <Activity className="w-5 h-5 text-zinc-950" />
+      {/* Desktop and tablet */}
+      <aside className={`hidden h-screen shrink-0 flex-col gap-5 overflow-y-auto border-r border-border bg-surface px-3 py-4 md:flex
+        ${sidebarCompact ? 'w-16' : 'w-16 xl:w-60'}`}>
+        <div className={`flex items-center gap-2.5 py-1 ${sidebarCompact ? 'justify-center' : 'justify-center xl:justify-start xl:px-1.5'}`}>
+          <LogoMark />
+          <div className={wide}>
+            <p className="text-15 font-semibold leading-tight text-text">OmniFlow</p>
+            <p className="text-12 text-text-muted">ABCare Clinic</p>
           </div>
-          {showLabels && <span className="font-bold text-xl tracking-tight hidden lg:block truncate">ABCare OmniFlow</span>}
         </div>
 
-        {/* Nav items */}
-        <nav className="flex-1 px-2 lg:px-4 space-y-1 mt-2">
-          {visibleNav.map(item => (
-            <button key={item.id} onClick={() => setActiveTab(item.id)}
-              title={item.label}
-              className={`w-full flex items-center gap-3 px-4 py-3.5 rounded-xl transition-all ${
-                activeTab === item.id ? 'bg-zinc-800 text-white' : 'hover:bg-zinc-900 hover:text-zinc-200'
-              }`}>
-              <item.icon className="w-[22px] h-[22px] flex-shrink-0" />
-              {showLabels && <span className="font-medium text-lg hidden lg:block">{item.label}</span>}
-            </button>
+        <nav aria-label="Main" className="flex flex-col gap-4">
+          {groups.map(group => (
+            <div key={group.label} role="group" aria-label={group.label} className="flex flex-col gap-0.5">
+              <p aria-hidden className={`${wide} px-2.5 py-1 text-11 font-semibold uppercase tracking-[.06em] text-text-muted`}>{group.label}</p>
+              {group.items.map(i => item(i.id, i.label, i.icon, () => setActiveTab(i.id), i.id === 'queue' ? queueBadge : undefined))}
+            </div>
           ))}
         </nav>
 
-        {/* Footer */}
-        <div className="p-2 lg:p-4 border-t border-zinc-800 space-y-2 lg:space-y-3">
-          {/* Role badge + gear icon */}
-          {showLabels && (
-            <div className="hidden lg:flex items-center justify-between bg-zinc-900/50 rounded-xl p-3">
-              <div>
-                <p className="text-sm font-semibold uppercase tracking-wider text-zinc-500 mb-1">
-                  {role === 'superadmin' ? 'Super Admin' : role === 'admin' ? 'Doctor / Admin' : 'Staff'}
-                </p>
-                <div className={`flex items-center gap-2 text-base font-medium ${role === 'superadmin' ? 'text-amber-400' : role === 'admin' ? 'text-blue-400' : 'text-emerald-400'}`}>
-                  <div className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${role === 'superadmin' ? 'bg-amber-400' : role === 'admin' ? 'bg-blue-400' : 'bg-emerald-400'}`} />
-                  {displayName || (role === 'superadmin' ? 'Super Admin' : role === 'admin' ? 'Doctor' : 'Staff')}
-                </div>
-              </div>
-              <div className="flex gap-1">
-                {role === 'superadmin' && onOpenAdmin && (
-                  <button onClick={onOpenAdmin} title="Admin Panel"
-                    className="p-1.5 rounded-lg hover:bg-amber-900/40 text-amber-500 hover:text-amber-300 transition-colors">
-                    <Shield className="w-4 h-4" />
-                  </button>
-                )}
-                <button onClick={onOpenSettings} title="Settings"
-                  className="p-1.5 rounded-lg hover:bg-zinc-700 text-zinc-500 hover:text-zinc-200 transition-colors">
-                  <Settings className="w-4 h-4" />
-                </button>
-              </div>
+        <div className="mt-auto flex flex-col gap-0.5">
+          {role === 'superadmin' && onOpenAdmin && item('admin-panel', 'Admin panel', Shield, onOpenAdmin)}
+          {item('settings', 'Settings', Settings, onOpenSettings)}
+          <div className={`mt-2.5 flex items-center gap-2.5 ${sidebarCompact ? 'flex-col' : 'max-xl:flex-col xl:rounded-card xl:border xl:border-border xl:p-2.5'}`}>
+            <span title={`${name}, ${roleLabel}`}><Avatar name={name} /></span>
+            <div className={`${wide} min-w-0 flex-1`}>
+              <p title={name} className="truncate text-13 font-medium text-text">{name}</p>
+              <p className="text-12 text-text-muted">{roleLabel}</p>
             </div>
-          )}
-          {/* Tablet: role dot + gear */}
-          <div className={`${showLabels ? 'md:flex lg:hidden' : 'flex'} justify-center items-center gap-2 py-1`}>
-            <div className={`w-2.5 h-2.5 rounded-full ${role === 'superadmin' ? 'bg-amber-400' : role === 'admin' ? 'bg-blue-400' : 'bg-emerald-400'}`}
-              title={role === 'superadmin' ? 'Super Admin' : role === 'admin' ? 'Doctor / Admin' : 'Staff'} />
-            {role === 'superadmin' && onOpenAdmin && (
-              <button onClick={onOpenAdmin} title="Admin Panel"
-                className="p-1 rounded-lg hover:bg-zinc-800 text-amber-500 hover:text-amber-300 transition-colors">
-                <Shield className="w-4 h-4" />
-              </button>
-            )}
-            <button onClick={onOpenSettings} title="Settings"
-              className="p-1 rounded-lg hover:bg-zinc-800 text-zinc-500 hover:text-zinc-200 transition-colors">
-              <Settings className="w-4 h-4" />
-            </button>
+            <IconButton label="Sign out" size="sm" onClick={onLogout}><LogOut /></IconButton>
           </div>
-          <button onClick={onLogout} title="Sign Out"
-            className="w-full flex items-center gap-3 px-4 py-3.5 rounded-xl hover:bg-zinc-900 hover:text-red-400 text-zinc-400 transition-all">
-            <LogOut className="w-[22px] h-[22px] flex-shrink-0" />
-            {showLabels && <span className="font-medium text-lg hidden lg:block">Sign Out</span>}
-          </button>
         </div>
-      </div>
+      </aside>
 
-      {/* ── Mobile bottom nav bar ── */}
-      {/* Row 1: main nav items (6 items) */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-zinc-950 border-t border-zinc-800 safe-area-pb">
-        {/* Main nav row */}
-        <div className={`grid px-1 pt-1`} style={{ gridTemplateColumns: `repeat(${visibleNav.length}, minmax(0, 1fr))` }}>
-          {visibleNav.map(item => (
-            <button key={item.id} onClick={() => setActiveTab(item.id)}
-              className={`flex flex-col items-center gap-0.5 py-2 rounded-lg transition-all ${
-                activeTab === item.id ? 'text-emerald-400' : 'text-zinc-500'
-              }`}>
-              <item.icon className="w-5 h-5 flex-shrink-0" />
-              <span className="text-[9px] font-medium leading-tight text-center">{item.label}</span>
+      {/* Phone */}
+      <nav aria-label="Main" className="safe-area-pb fixed inset-x-0 bottom-0 z-50 border-t border-border bg-surface md:hidden">
+        <div className="flex px-1 pt-1">
+          {groups.flatMap(g => g.items).map(i => {
+            const active = activeTab === i.id;
+            return (
+              <button key={i.id} type="button" aria-current={active ? 'page' : undefined} onClick={() => setActiveTab(i.id)}
+                className={`relative flex min-w-0 flex-auto flex-col items-center gap-0.5 rounded-control py-1.5 cursor-pointer ${active ? 'text-accent-text' : 'text-text-muted'}`}>
+                <i.icon aria-hidden className="size-[18px] shrink-0" />
+                <span className="max-w-full truncate text-11 font-medium">{i.label}</span>
+                {i.id === 'queue' && badge && (
+                  <span className="absolute left-1/2 top-0 ml-1.5 min-w-4 rounded-full border border-border bg-surface px-1 text-center text-11 leading-[1.3] text-text-2">{badge}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <div className="grid grid-cols-2 border-t border-border-subtle px-4">
+          {[
+            { label: 'Settings', icon: Settings, onClick: onOpenSettings },
+            { label: 'Sign out', icon: LogOut, onClick: onLogout },
+          ].map(a => (
+            <button key={a.label} type="button" onClick={a.onClick}
+              className="flex items-center justify-center gap-2 text-12 font-medium text-text-muted cursor-pointer hover:text-text">
+              <a.icon aria-hidden className="size-4" />
+              {a.label}
             </button>
           ))}
-        </div>
-        {/* Settings + Logout row — separated with a divider */}
-        <div className="grid grid-cols-2 border-t border-zinc-800/60 px-4 pb-1">
-          <button onClick={onOpenSettings}
-            className="flex items-center justify-center gap-2 py-2 text-zinc-500 hover:text-zinc-200 transition-all">
-            <Settings className="w-4 h-4" />
-            <span className="text-xs font-medium">Settings</span>
-          </button>
-          <button onClick={onLogout}
-            className="flex items-center justify-center gap-2 py-2 text-zinc-500 hover:text-red-400 transition-all border-l border-zinc-800/60">
-            <LogOut className="w-4 h-4" />
-            <span className="text-xs font-medium">Logout</span>
-          </button>
         </div>
       </nav>
     </>

@@ -113,7 +113,7 @@ export default function ChatPage({ token }: { token: string }) {
 
   return (
     <div className="flex-1 flex items-center justify-center bg-zinc-100 p-3 md:p-6 overflow-hidden">
-      <div className="bg-white rounded-2xl border border-zinc-200 shadow-sm w-full max-w-2xl flex flex-col" style={{ height: 'calc(100vh - 5rem)' }}>
+      <div className="bg-white rounded-2xl border border-zinc-200 shadow-sm w-full max-w-2xl flex flex-col" style={{ height: 'calc(100vh - 5rem - 56px)' }}>
 
         {/* ── Header ── */}
         <div className="px-5 py-3 border-b border-zinc-100 flex-shrink-0">

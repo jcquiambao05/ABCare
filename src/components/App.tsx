@@ -3,12 +3,16 @@ import { Users, UserPlus, Search } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import Login from './Login';
 import Sidebar from './Sidebar';
+import TopBar from './TopBar';
+import PatientSearch from './PatientSearch';
+import LogoMark from './LogoMark';
 import PatientCard from './PatientCard';
 import LoginTransition from './LoginTransition';
 import ToastContainer from './ToastContainer';
 import LazyBoundary from './LazyBoundary';
 import { CabinetSkeleton } from './Skeleton';
 import { toast } from '../hooks/useToast';
+import { useQueueCount } from '../hooks/useQueueCount';
 import { api } from '../lib/api';
 import { cabinetOf, compareNames } from '../lib/format';
 import type { Patient } from '../types/index';
@@ -48,6 +52,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isAddingPatient, setIsAddingPatient] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
   const [preferences, setPreferences] = useState<Preferences>(defaultPreferences);
   const [showSignup, setShowSignup] = useState(false);
@@ -142,7 +147,7 @@ export default function App() {
     fetch('/api/auth/logout', { method: 'POST' }).catch(() => { /* the cookie expires with the session */ });
     localStorage.removeItem('mediflow_auth_token');
     setToken(null); setRole(null); setDisplayName(null); setIsAuthenticated(false);
-    setSelectedPatient(null); setIsExpanded(false);
+    setSelectedPatient(null); setIsExpanded(false); setShowSearch(false);
     setPreferences(defaultPreferences);
   };
 
@@ -156,6 +161,26 @@ export default function App() {
 
   useEffect(() => { if (isAuthenticated && token) fetchPatients(); }, [isAuthenticated, token, fetchPatients]);
 
+  const queueCount = useQueueCount(token, activeTab);
+
+  const openSearch = useCallback(() => {
+    setShowSearch(true);
+    // Picks up patients added since the list was loaded
+    api('/api/patients', {}, token).then(setPatients).catch(() => { /* searches the list already loaded */ });
+  }, [token]);
+
+  // Ctrl+K opens the patient search, unless another dialog is open
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'k') return;
+      e.preventDefault();
+      if (!document.querySelector('[aria-modal="true"], .fixed.inset-0')) openSearch();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isAuthenticated, openSearch]);
+
   const filtered = patients.filter(p => p.full_name.toLowerCase().includes(searchQuery.toLowerCase()));
   // Cabinet = first letter of the surname, patients inside it A to Z by surname
   const grouped = [...filtered].sort((a, b) => compareNames(a.full_name, b.full_name)).reduce((acc, p) => {
@@ -165,15 +190,10 @@ export default function App() {
   const cabinets = Object.keys(grouped).sort();
 
   if (isLoading) return (
-    <div className="min-h-screen bg-zinc-950 flex flex-col items-center justify-center gap-4">
-      {/* Branded boot loader — matches app design */}
-      <div className="w-12 h-12 bg-emerald-500 rounded-xl flex items-center justify-center">
-        <span className="text-zinc-950 font-black text-xl">A</span>
-      </div>
-      <span className="text-white font-semibold text-base tracking-tight">ABCare OmniFlow</span>
-      <div className="w-8 h-1.5 bg-zinc-800 rounded-full overflow-hidden mt-1">
-        <div className="h-full bg-emerald-500 rounded-full animate-pulse" style={{ width: '60%' }} />
-      </div>
+    <div role="status" className="flex min-h-screen flex-col items-center justify-center gap-3 bg-bg">
+      <LogoMark className="animate-pulse" />
+      <span className="text-15 font-semibold text-text">ABCare OmniFlow</span>
+      <span className="sr-only">Loading</span>
     </div>
   );
 
@@ -200,7 +220,7 @@ export default function App() {
           onDone={() => setIsTransitioning(false)}
         />
       )}
-      <div className="flex h-screen bg-zinc-50 font-sans text-zinc-900 overflow-hidden" style={{ fontSize: 'var(--app-font-size, 14px)' }}>
+      <div className="flex h-screen overflow-hidden bg-bg text-14 text-text">
         <Sidebar
           activeTab={activeTab}
           setActiveTab={t => { setActiveTab(t); setSelectedPatient(null); setIsExpanded(false); }}
@@ -208,12 +228,14 @@ export default function App() {
           role={role}
           displayName={displayName}
           sidebarCompact={preferences.sidebarCompact}
+          queueCount={queueCount}
           onOpenSettings={() => setShowSettings(true)}
           onOpenAdmin={role === 'superadmin' ? () => setShowAdminPanel(true) : undefined}
         />
 
         {/* Main content */}
-        <main className="flex-1 overflow-hidden flex flex-col pb-[88px] md:pb-0">
+        <main className="flex min-w-0 flex-1 flex-col overflow-hidden pb-[88px] md:pb-0">
+          <TopBar activeTab={activeTab} onSearch={openSearch} />
           {activeTab === 'directory' && (
             <div className="flex-1 flex overflow-hidden relative">
               {/* Patient list — hidden on mobile when a patient is selected */}
@@ -329,6 +351,11 @@ export default function App() {
 
         {isAddingPatient && token && (
           <LazyBoundary><AddPatientModal token={token} onClose={() => setIsAddingPatient(false)} onSaved={fetchPatients} /></LazyBoundary>
+        )}
+
+        {showSearch && (
+          <PatientSearch patients={patients} onClose={() => setShowSearch(false)}
+            onSelect={p => { setShowSearch(false); setActiveTab('directory'); setSelectedPatient(p); setIsExpanded(false); }} />
         )}
 
         {showSettings && token && (

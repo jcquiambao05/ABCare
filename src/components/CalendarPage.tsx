@@ -389,7 +389,7 @@ export default function CalendarPage({ token, role }: Props) {
       )} {/* end calView === 'calendar' */}
 
       {/* Right: Day detail panel — full width on mobile, fixed width on lg+ */}
-      <div className="w-full lg:w-72 flex-shrink-0 bg-white rounded-2xl border border-zinc-200 shadow-sm flex flex-col lg:sticky lg:top-0" style={{ maxHeight: 'calc(100vh - 2.5rem)', minHeight: '200px' }}>
+      <div className="w-full lg:w-72 flex-shrink-0 bg-white rounded-2xl border border-zinc-200 shadow-sm flex flex-col lg:sticky lg:top-0" style={{ maxHeight: 'calc(100vh - 2.5rem - 56px)', minHeight: '200px' }}>
           <div className="px-4 py-3 border-b border-zinc-100 flex items-center justify-between flex-shrink-0">
             <div>
               {selectedDate ? (

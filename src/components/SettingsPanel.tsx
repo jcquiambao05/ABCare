@@ -244,7 +244,7 @@ export default function SettingsPanel({ token, onClose }: Props) {
                       ? 'bg-emerald-500 text-white'
                       : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200'
                   }`}>
-                  {tab === 'directory' ? 'Directory' : tab === 'queue' ? 'Queue' : 'Dashboard'}
+                  {tab === 'directory' ? 'Patients' : tab === 'queue' ? 'Queue' : 'Dashboard'}
                 </button>
               ))}
             </div>
