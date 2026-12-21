@@ -1,10 +1,7 @@
 import express from "express";
-import { createServer as createViteServer } from "vite";
 import pkg from 'pg';
 const { Pool } = pkg;
 import path from "path";
-import { fileURLToPath } from "url";
-import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
 import jwt from 'jsonwebtoken';
 import multer from 'multer';
@@ -15,10 +12,6 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import compression from 'compression';
 import { AiOfflineError, askOllama, isOllamaOnline, requireOllama } from './src/ai/ollama.js';
-
-// ESM __dirname polyfill (required when "type": "module" in package.json)
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
 dotenv.config();
 
@@ -1772,19 +1765,24 @@ Be factual. Only use information provided. Do not invent details.`;
 
   // ── Vite / static ──────────────────────────────────────────────────────
   if (process.env.NODE_ENV !== "production") {
+    // Dev only. Vite is not installed in the production image.
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({ server: { middlewareMode: true }, appType: "spa" });
     app.use(vite.middlewares);
     app.get("*", async (req, res, next) => {
       try {
         const fsMod = await import('fs');
-        let template = fsMod.readFileSync(path.resolve(__dirname, "index.html"), "utf-8");
+        let template = fsMod.readFileSync(path.resolve("index.html"), "utf-8");
         template = await vite.transformIndexHtml(req.originalUrl, template);
         res.status(200).set({ "Content-Type": "text/html" }).end(template);
       } catch (e) { vite.ssrFixStacktrace(e as Error); next(e); }
     });
   } else {
-    app.use(express.static(path.resolve(__dirname, "dist")));
-    app.get("*", (_, res) => res.sendFile(path.resolve(__dirname, "dist", "index.html")));
+    // File names in /assets change with their content, so browsers can keep them.
+    // A missing asset is a 404, never index.html.
+    app.use("/assets", express.static(path.resolve("dist/assets"), { immutable: true, maxAge: "1y", fallthrough: false }));
+    app.use(express.static(path.resolve("dist")));
+    app.get("*", (_, res) => res.sendFile(path.resolve("dist/index.html")));
   }
 
   // ── Cron jobs ──────────────────────────────────────────────────────────

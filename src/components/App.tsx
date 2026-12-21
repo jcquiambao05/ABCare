@@ -1,23 +1,13 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { lazy, useState, useEffect, useCallback } from 'react';
 import { Users, UserPlus, Search } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import Login from './Login';
-import SignupPage from './SignupPage';
 import Sidebar from './Sidebar';
 import PatientCard from './PatientCard';
-import DetailPanel from './DetailPanel';
-import AddPatientModal from './AddPatientModal';
-import QueuePage from './QueuePage';
-import DashboardPage from './DashboardPage';
-import ChatPage from './ChatPage';
-import AuditPage from './AuditPage';
-import SettingsPanel from './SettingsPanel';
-import AdminPanel from './AdminPanel';
-import CalendarPage from './CalendarPage';
 import LoginTransition from './LoginTransition';
 import ToastContainer from './ToastContainer';
+import LazyBoundary from './LazyBoundary';
 import { CabinetSkeleton } from './Skeleton';
-import ForceChangePassword from './ForceChangePassword';
 import { toast } from '../hooks/useToast';
 import { api } from '../lib/api';
 import type { Patient } from '../types/index';
@@ -28,6 +18,19 @@ import {
   getSmartDefaults,
   type Preferences,
 } from '../hooks/usePreferences';
+
+// Loaded when first opened, so the login screen and directory start fast on slow PCs
+const SignupPage = lazy(() => import('./SignupPage'));
+const DetailPanel = lazy(() => import('./DetailPanel'));
+const AddPatientModal = lazy(() => import('./AddPatientModal'));
+const QueuePage = lazy(() => import('./QueuePage'));
+const DashboardPage = lazy(() => import('./DashboardPage'));
+const ChatPage = lazy(() => import('./ChatPage'));
+const AuditPage = lazy(() => import('./AuditPage'));
+const SettingsPanel = lazy(() => import('./SettingsPanel'));
+const AdminPanel = lazy(() => import('./AdminPanel'));
+const CalendarPage = lazy(() => import('./CalendarPage'));
+const ForceChangePassword = lazy(() => import('./ForceChangePassword'));
 
 export default function App() {
   const [token, setToken] = useState<string | null>(null);
@@ -185,9 +188,9 @@ export default function App() {
   );
 
   if (!isAuthenticated) return showSignup
-    ? <SignupPage onBack={() => setShowSignup(false)} onSignupSuccess={() => { setShowSignup(false); }} />
+    ? <LazyBoundary><SignupPage onBack={() => setShowSignup(false)} onSignupSuccess={() => { setShowSignup(false); }} /></LazyBoundary>
     : mustChangePassword && pendingChangeToken
-      ? <ForceChangePassword
+      ? <LazyBoundary><ForceChangePassword
           token={pendingChangeToken}
           onChanged={() => {
             // After forced change, complete the login flow with the same token
@@ -195,7 +198,7 @@ export default function App() {
             handleLoginSuccess(pendingChangeToken!);
             setPendingChangeToken(null);
           }}
-        />
+        /></LazyBoundary>
       : <Login onLoginSuccess={handleLoginSuccess} onShowSignup={() => setShowSignup(true)} />;
 
   return (
@@ -310,7 +313,7 @@ export default function App() {
                     className="absolute right-0 top-0 h-full bg-white shadow-xl z-10 w-full md:w-auto"
                     style={{ minWidth: 0 }}
                   >
-                    <DetailPanel
+                    <LazyBoundary><DetailPanel
                       patient={selectedPatient}
                       token={token!}
                       role={role}
@@ -318,30 +321,33 @@ export default function App() {
                       onRefresh={fetchPatients}
                       isExpanded={isExpanded}
                       onToggleExpand={() => setIsExpanded(e => !e)}
-                    />
+                    /></LazyBoundary>
                   </motion.div>
                 )}
               </AnimatePresence>
             </div>
           )}
 
-          {activeTab === 'queue' && token && <QueuePage token={token} role={role} />}
-          {activeTab === 'calendar' && token && <CalendarPage token={token} role={role} />}
-          {activeTab === 'dashboard' && token && <DashboardPage token={token} />}
-          {activeTab === 'chat' && token && <ChatPage token={token} />}
-          {activeTab === 'audit' && token && <AuditPage token={token} />}
+          {/* key: a page that failed to load must not block the other pages */}
+          {activeTab !== 'directory' && <LazyBoundary key={activeTab}>
+            {activeTab === 'queue' && token && <QueuePage token={token} role={role} />}
+            {activeTab === 'calendar' && token && <CalendarPage token={token} role={role} />}
+            {activeTab === 'dashboard' && token && <DashboardPage token={token} />}
+            {activeTab === 'chat' && token && <ChatPage token={token} />}
+            {activeTab === 'audit' && token && <AuditPage token={token} />}
+          </LazyBoundary>}
         </main>
 
         {isAddingPatient && token && (
-          <AddPatientModal token={token} onClose={() => setIsAddingPatient(false)} onSaved={fetchPatients} />
+          <LazyBoundary><AddPatientModal token={token} onClose={() => setIsAddingPatient(false)} onSaved={fetchPatients} /></LazyBoundary>
         )}
 
         {showSettings && token && (
-          <SettingsPanel token={token} onClose={() => setShowSettings(false)} />
+          <LazyBoundary><SettingsPanel token={token} onClose={() => setShowSettings(false)} /></LazyBoundary>
         )}
 
         {showAdminPanel && token && role === 'superadmin' && (
-          <AdminPanel token={token} onClose={() => setShowAdminPanel(false)} />
+          <LazyBoundary><AdminPanel token={token} onClose={() => setShowAdminPanel(false)} /></LazyBoundary>
         )}
 
         {/* Global toast notifications */}

@@ -17,6 +17,7 @@ BACKUP_DIR="$SCRIPT_DIR/backups"
 PID_FILE="$SCRIPT_DIR/.webapp_pid"
 DEV_LOG="$SCRIPT_DIR/.webapp_dev.log"
 KEEP_DAYS=7
+IMAGE_FILE="$SCRIPT_DIR/abccare-images.tar.gz"
 
 ok()   { echo -e "${GREEN}✓  $1${NC}"; }
 warn() { echo -e "${YELLOW}⚠  $1${NC}"; }
@@ -106,8 +107,12 @@ cmd_setup() {
   banner "First-time setup"
   dc version >/dev/null || die "Docker is not available"
   ensure_env
-  info "Building the app image (takes several minutes on first run)..."
-  dc build app
+  if docker image inspect abccare-app:latest &>/dev/null; then
+    ok "App image found, build skipped. To build again: bash manage.sh rebuild"
+  else
+    info "Building the app image (takes several minutes on first run)..."
+    dc build app
+  fi
   cmd_start
   warn "Sign in with a default account and change every default password"
 }
@@ -169,6 +174,28 @@ cmd_rebuild() {
   dc build app
   dc down
   cmd_start
+}
+
+# ── Copy the app to another PC without building there ──────────────────────
+
+cmd_image_save() {
+  docker image inspect abccare-app:latest &>/dev/null || die "App image not found. Run: bash manage.sh build"
+  docker image inspect postgres:15-alpine &>/dev/null || docker pull postgres:15-alpine
+  info "Saving images..."
+  trap 'rm -f "$IMAGE_FILE.partial"' EXIT
+  docker save abccare-app:latest postgres:15-alpine | gzip > "$IMAGE_FILE.partial"
+  mv "$IMAGE_FILE.partial" "$IMAGE_FILE"
+  ok "Saved: $IMAGE_FILE ($(du -h "$IMAGE_FILE" | cut -f1))"
+  echo "   Copy this file into the project folder on the other PC, then run there:"
+  echo "   bash manage.sh image-load"
+}
+
+cmd_image_load() {
+  local file="${1:-$IMAGE_FILE}"
+  [ -f "$file" ] || die "File not found: $file"
+  gzip -t "$file" || die "Image file is damaged. Copy it again."
+  gzip -dc "$file" | docker load
+  ok "Images loaded. Run: bash manage.sh setup"
 }
 
 # ── Backup and restore ─────────────────────────────────────────────────────
@@ -374,6 +401,10 @@ Docker:
   rebuild          Rebuild the app image and restart
   update           git pull, rebuild and restart
 
+Slow PCs (build on a fast PC, copy the result):
+  image-save       Save the built images to abccare-images.tar.gz
+  image-load       Load abccare-images.tar.gz on the other PC
+
 Backups:
   backup           Back up the database and patient files
   backup-list      List saved backups
@@ -401,6 +432,8 @@ case "${1:-help}" in
   build)          dc build --no-cache app; ok "Build complete. Run: bash manage.sh restart" ;;
   rebuild)        cmd_rebuild ;;
   update)         cmd_update ;;
+  image-save)     cmd_image_save ;;
+  image-load)     cmd_image_load "${2:-}" ;;
   backup)         cmd_backup "${2:-}" ;;
   backup-list)    cmd_backup_list ;;
   backup-setup)   cmd_backup_setup ;;

@@ -49,7 +49,12 @@ if ($match) { $port = $match.Matches[0].Groups[1].Value }
 $url = "http://localhost:$port"
 
 # 3. Build and start
-Invoke-Checked "Image build" { docker compose build app }
+#    On a slow PC, build on a fast PC and copy abccare-images.tar.gz here first.
+if (Test-Path "abccare-images.tar.gz") {
+    Invoke-Checked "Image load" { docker load -i abccare-images.tar.gz }
+} else {
+    Invoke-Checked "Image build" { docker compose build app }
+}
 Invoke-Checked "Service start" { docker compose up -d }
 
 # 4. Wait for the app

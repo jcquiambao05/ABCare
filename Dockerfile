@@ -1,36 +1,36 @@
-# ABCare OmniFlow — Production Dockerfile (Cloud — OCR disabled)
-FROM node:20-alpine
+# ABCare OmniFlow — Production image
+# OCR is not included. AI is optional and runs outside this container.
 
-# Minimal system dependencies for cloud deployment
-RUN apk add --no-cache \
-    curl \
-    bash \
-    postgresql-client
-
+# ── Stage 1: build the frontend and compile the server ─────────────────────
+FROM node:20-alpine AS build
 WORKDIR /app
-
-# Install Node dependencies first (layer cache)
 COPY package*.json ./
 RUN npm ci
-
-# Copy all source files
 COPY . .
-
-# Build the Vite frontend
 RUN npm run build
 
-# Create upload directories
+# ── Stage 2: runtime packages only ─────────────────────────────────────────
+FROM node:20-alpine AS packages
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+
+# ── Stage 3: final image, without compilers or build tools ─────────────────
+FROM node:20-alpine
+WORKDIR /app
+ENV NODE_ENV=production
+# Fixed inside the container. The port on the host is APP_PORT in .env
+ENV PORT=3000
+
+COPY package.json ./
+COPY --from=packages /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
+COPY --from=build /app/build ./build
 RUN mkdir -p uploads/patients uploads/charts uploads/medications \
              uploads/prescriptions uploads/signatures
 
-# Expose web app port
-# Fixed inside the container. The port on the host is APP_PORT in .env
-ENV PORT=3000
 EXPOSE 3000
-
-# Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
-  CMD curl -f http://localhost:3000/api/health || exit 1
+  CMD wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1
 
-# Start the web app only (OCR disabled for cloud deployment)
-CMD ["sh", "-c", "npx tsx server.ts"]
+CMD ["node", "build/server.js"]

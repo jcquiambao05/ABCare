@@ -209,6 +209,9 @@ $RECYCLE.BIN/
 docker-compose.override.yml
 .dockerignore.local
 
+# Images made by: bash manage.sh image-save
+abccare-images.tar.gz
+
 # Container data
 containers/
 volumes/

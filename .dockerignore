@@ -71,3 +71,13 @@ token.json
 
 # Uploaded files (mounted as volume in docker-compose)
 uploads/
+
+# Backups contain patient data
+backups/
+*.tar.gz
+
+# Not needed to build the app
+supabase/
+scripts/
+*.md
+manage.sh
