@@ -30,7 +30,7 @@ export async function api(path: string, opts: RequestInit = {}, token: string | 
 
   if (!res.ok) {
     const e = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(e.error || res.statusText);
+    throw Object.assign(new Error(e.error || res.statusText), { data: e });
   }
 
   return res.json();

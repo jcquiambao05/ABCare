@@ -1,33 +1,49 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Pencil, Pill, Plus, Trash2 } from 'lucide-react';
+import { Pencil, Pill, Plus, Printer, Trash2 } from 'lucide-react';
 import { toast } from '../hooks/useToast';
 import { api } from '../lib/api';
-import { formatDate, photoUrl } from '../lib/format';
+import { formatDate, localDay, photoUrl } from '../lib/format';
+import { prescriptionHtml, type PrintedPatient } from '../lib/printPrescription';
+import { printPage } from '../lib/printRecord';
 import type { Prescription } from '../types/index';
 import { Button, ConfirmDialog, EmptyState, Input, KebabMenu, LoadError, Notice, RowsSkeleton } from './ui';
 
 type Form = Record<'medication_name' | 'dosage' | 'instructions', string>;
 
-function PrescriptionForm({ initial, onSave, onCancel }: { initial?: Prescription; onSave: (form: Form) => Promise<void>; onCancel: () => void }) {
+function PrescriptionForm({ initial, allergy, onSave, onCancel }: {
+  initial?: Prescription;
+  /** Recorded allergy notes. Empty when no details were written, null when there is no allergy. */
+  allergy: string | null;
+  onSave: (form: Form, allergyConfirmed: boolean) => Promise<void>;
+  onCancel: () => void;
+}) {
   const [form, setForm] = useState<Form>({
     medication_name: initial?.medication_name ?? '', dosage: initial?.dosage ?? '', instructions: initial?.instructions ?? '',
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [conflict, setConflict] = useState<string | null>(null);
   const bind = (key: keyof Form) => ({ value: form[key], onChange: (e: { target: { value: string } }) => setForm(f => ({ ...f, [key]: e.target.value })) });
 
-  const save = async () => {
+  const save = async (allergyConfirmed = false) => {
     const trimmed = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v.trim()])) as Form;
     if (!trimmed.medication_name) { setError('Medicine name is required.'); return; }
     setSaving(true); setError('');
-    try { await onSave(trimmed); }
-    catch (err) { setError((err as Error).message); setSaving(false); }
+    try { await onSave(trimmed, allergyConfirmed); }
+    catch (err) {
+      if ((err as { data?: { allergy_conflict?: boolean } }).data?.allergy_conflict) setConflict((err as Error).message);
+      else { setConflict(null); setError((err as Error).message); }
+      setSaving(false);
+    }
   };
 
   return (
     <form className="fade-in flex flex-col gap-4 rounded-card border border-accent p-4" onSubmit={e => { e.preventDefault(); save(); }}>
       <h3 className="text-15 font-semibold">{initial ? 'Edit prescription' : 'New prescription'}</h3>
       {error && <Notice tone="danger">{error}</Notice>}
+      {allergy === null
+        ? <p className="text-13 text-text-muted">No allergies are recorded for this patient.</p>
+        : <Notice tone="warning">{allergy ? <>Recorded allergy: <strong>{allergy}</strong></> : 'This patient has allergies, but no details were written. Ask the patient.'}</Notice>}
       <div className="grid gap-4 @sm:grid-cols-2">
         <Input label="Medicine name" autoFocus placeholder="Amoxicillin 500mg" className="@sm:col-span-2" {...bind('medication_name')} />
         <Input label="Quantity" placeholder="30 capsules" {...bind('dosage')} />
@@ -37,16 +53,22 @@ function PrescriptionForm({ initial, onSave, onCancel }: { initial?: Prescriptio
         <Button onClick={onCancel} disabled={saving}>Cancel</Button>
         <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Saving…' : 'Save prescription'}</Button>
       </div>
+      {conflict && (
+        <ConfirmDialog danger busy={saving} title="This patient may be allergic" confirmLabel="Prescribe anyway" cancelLabel="Go back"
+          message={`${conflict}. If you continue, your confirmation is saved in the audit log.`}
+          onCancel={() => setConflict(null)} onConfirm={() => save(true)} />
+      )}
     </form>
   );
 }
 
-export default function PrescriptionSection({ patientId, token, role }: { patientId: string; token: string; role: string | null }) {
+export default function PrescriptionSection({ patient, allergy, token, role }: { patient: PrintedPatient & { id: string }; allergy: string | null; token: string; role: string | null }) {
   const [prescriptions, setPrescriptions] = useState<Prescription[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Prescription | null>(null);
+  const patientId = patient.id;
   const canEdit = role === 'admin' || role === 'superadmin';
 
   const load = useCallback(async () => {
@@ -57,18 +79,29 @@ export default function PrescriptionSection({ patientId, token, role }: { patien
 
   useEffect(() => { load(); }, [load]);
 
-  const create = async (form: Form) => {
-    await api('/api/prescriptions', { method: 'POST', body: JSON.stringify({ patient_id: patientId, type: 'typed', ...form }) }, token);
+  const create = async (form: Form, allergy_confirmed: boolean) => {
+    await api('/api/prescriptions', { method: 'POST', body: JSON.stringify({ patient_id: patientId, type: 'typed', ...form, allergy_confirmed }) }, token);
     setAdding(false);
     toast.success('Prescription saved.');
     await load();
   };
 
-  const update = async (id: string, form: Form) => {
-    await api(`/api/prescriptions/${id}`, { method: 'PUT', body: JSON.stringify(form) }, token);
+  const update = async (id: string, form: Form, allergy_confirmed: boolean) => {
+    await api(`/api/prescriptions/${id}`, { method: 'PUT', body: JSON.stringify({ ...form, allergy_confirmed }) }, token);
     setEditing(null);
     toast.success('Prescription saved.');
     await load();
+  };
+
+  /** Prints every typed medicine written on the same day */
+  const print = (rx: Prescription) => {
+    const day = localDay(rx.created_at);
+    const medicines = (prescriptions ?? []).filter(p => p.medication_name && localDay(p.created_at) === day).reverse(); // in the order written
+    try {
+      const page = api('/api/clinic-details', {}, token).then(clinic => prescriptionHtml(patient, medicines, clinic));
+      page.catch(err => toast.error(`The prescription was not printed: ${(err as Error).message}`));
+      printPage(page);
+    } catch (err) { toast.error((err as Error).message); }
   };
 
   const remove = async (rx: Prescription) => {
@@ -83,14 +116,14 @@ export default function PrescriptionSection({ patientId, token, role }: { patien
   return (
     <div className="flex flex-col gap-4">
       {canEdit && !adding && <Button className="self-start" onClick={() => { setEditing(null); setAdding(true); }}><Plus /> New prescription</Button>}
-      {adding && <PrescriptionForm onSave={create} onCancel={() => setAdding(false)} />}
+      {adding && <PrescriptionForm allergy={allergy} onSave={create} onCancel={() => setAdding(false)} />}
       {failed ? <LoadError what="prescriptions" onRetry={load} />
         : !prescriptions ? <RowsSkeleton rows={3} />
         : !prescriptions.length ? !adding && <EmptyState icon={Pill} title="No prescriptions yet" message={canEdit ? undefined : 'The doctor adds prescriptions here.'} />
         : (
           <ul>
             {prescriptions.map(rx => editing === rx.id ? (
-              <li key={rx.id} className="py-3"><PrescriptionForm initial={rx} onSave={form => update(rx.id, form)} onCancel={() => setEditing(null)} /></li>
+              <li key={rx.id} className="py-3"><PrescriptionForm initial={rx} allergy={allergy} onSave={(form, confirmed) => update(rx.id, form, confirmed)} onCancel={() => setEditing(null)} /></li>
             ) : (
               <li key={rx.id} className="flex items-start gap-3 border-b border-border-subtle py-3 last:border-b-0">
                 <div className="min-w-0 flex-1">
@@ -99,10 +132,13 @@ export default function PrescriptionSection({ patientId, token, role }: { patien
                   {rx.photo_path && <a href={photoUrl(rx.photo_path)!} target="_blank" rel="noopener noreferrer" className="text-13 font-medium text-accent-text hover:underline">Open photo</a>}
                 </div>
                 <span className="shrink-0 pt-px text-12 text-text-muted">{formatDate(rx.created_at)}</span>
-                {canEdit && (
+                {(canEdit || rx.medication_name) && (
                   <KebabMenu size="sm" label={`Actions for ${rx.medication_name || 'prescription'}`} items={[
-                    { label: 'Edit', icon: Pencil, onSelect: () => { setAdding(false); setEditing(rx.id); } },
-                    { label: 'Delete', icon: Trash2, danger: true, onSelect: () => setDeleting(rx) },
+                    ...(rx.medication_name ? [{ label: "Print this day's prescription", icon: Printer, onSelect: () => print(rx) }] : []),
+                    ...(canEdit ? [
+                      { label: 'Edit', icon: Pencil, onSelect: () => { setAdding(false); setEditing(rx.id); } },
+                      { label: 'Delete', icon: Trash2, danger: true, onSelect: () => setDeleting(rx) },
+                    ] : []),
                   ]} />
                 )}
               </li>

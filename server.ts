@@ -12,7 +12,10 @@ import rateLimit from 'express-rate-limit';
 import compression from 'compression';
 import { AiOfflineError, askOllama, isOllamaOnline, requireOllama } from './src/ai/ollama.js';
 import { authenticateToken, requireFilesCookie } from './src/auth/session.js';
+import { logoSvg } from './src/lib/logo.js';
+import { PAST_MEDICAL_LABELS, positiveFindings } from './src/lib/medical.js';
 import { AppointmentError, createAppointments, prepareAppointments } from './src/clinic/appointments.js';
+import { allergyMatch } from './src/clinic/allergies.js';
 import { addDays, clinicToday, longDate, weekday } from './src/clinic/clinicDate.js';
 
 dotenv.config();
@@ -99,7 +102,7 @@ function publicPageHtml(title: string, body: string): string {
     body { font: 14px/1.5 "Inter Variable", Inter, system-ui, sans-serif; background: #F8FAFC; color: #0F172A; margin: 0; padding: 48px 16px; }
     main { max-width: 420px; margin: 0 auto; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 10px; padding: 32px; }
     .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; font-size: 15px; font-weight: 600; }
-    .mark { width: 32px; height: 32px; border-radius: 8px; background: #047857; color: #FFFFFF; display: flex; align-items: center; justify-content: center; }
+    .mark { width: 36px; height: 36px; color: #047857; }
     h1 { font-size: 24px; line-height: 1.25; font-weight: 600; margin: 0 0 8px; }
     p { color: #475569; margin: 0 0 16px; }
     strong { color: #0F172A; font-weight: 600; }
@@ -120,7 +123,7 @@ function publicPageHtml(title: string, body: string): string {
 </head>
 <body>
   <main>
-    <div class="brand"><span class="mark" aria-hidden="true">A</span>ABC MD Medical Clinic</div>
+    <div class="brand">${logoSvg('mark')}ABC MD Medical Clinic</div>
     ${body}
   </main>
 </body>
@@ -624,6 +627,18 @@ async function startServer() {
   });
 
   // ── Prescriptions ──────────────────────────────────────────────────────
+  /** Why the medicine may be unsafe for this patient, or null */
+  const allergyConflict = async (patientId: string, medicine: string | null | undefined): Promise<string | null> => {
+    if (!medicine) return null;
+    const { rows } = await pool.query('SELECT past_medical FROM patient_medical_history WHERE patient_id = $1', [patientId]);
+    const notes = positiveFindings(rows[0]?.past_medical, PAST_MEDICAL_LABELS).find(f => f.key === 'allergies')?.notes ?? '';
+    const match = allergyMatch(medicine, notes);
+    if (!match) return null;
+    return `${medicine} ${match.family ? `is in the ${match.family} family` : 'is named in the allergy notes'}. Recorded allergy: ${notes}`;
+  };
+  const isConfirmed = (value: unknown) => value === true || value === 'true'; // photo uploads send text
+  const refuseAllergy = (res: express.Response, conflict: string) => res.status(409).json({ error: conflict, allergy_conflict: true });
+
   app.get("/api/prescriptions/:patient_id", authenticateToken, requireRole('staff','admin'), async (req, res) => {
     try {
       const r = await pool.query('SELECT * FROM prescriptions WHERE patient_id = $1 ORDER BY created_at DESC', [req.params.patient_id]);
@@ -635,13 +650,28 @@ async function startServer() {
     const { patient_id, type, medication_name, dosage, frequency, duration, instructions } = req.body;
     if (!patient_id || !type) return res.status(400).json({ error: 'patient_id and type are required' });
     try {
+      const allergy = await allergyConflict(patient_id, medication_name);
+      if (allergy && !isConfirmed(req.body.allergy_confirmed)) return refuseAllergy(res, allergy);
       const photoPath = req.file ? `uploads/prescriptions/${req.file.filename}` : null;
       const r = await pool.query(`
         INSERT INTO prescriptions (patient_id, type, medication_name, dosage, frequency, duration, instructions, photo_path)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *
       `, [patient_id, type, medication_name||null, dosage||null, frequency||null, duration||null, instructions||null, photoPath]);
-      await logAudit(req, 'CREATE', 'prescription', r.rows[0].id, `Added ${type} prescription for patient ${patient_id}`);
+      await logAudit(req, 'CREATE', 'prescription', r.rows[0].id, `Added ${type} prescription for patient ${patient_id}${allergy ? `. Doctor confirmed it after the allergy warning: ${allergy}` : ''}`);
       res.json(r.rows[0]);
+    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+  });
+
+  // Printed on prescriptions. Doctor details are left blank when the clinic has several doctors.
+  app.get("/api/clinic-details", authenticateToken, requireRole('staff','admin'), async (_, res) => {
+    try {
+      const { rows } = await pool.query("SELECT COUNT(*)::int AS doctors FROM admin_users WHERE role = 'admin'");
+      const doctor = (name: string) => (rows[0].doctors === 1 && process.env[name]) || '';
+      res.json({
+        address: process.env.CLINIC_ADDRESS || '', phone: process.env.CLINIC_PHONE || '',
+        doctorName: doctor('DOCTOR_NAME'), prcNumber: doctor('DOCTOR_PRC_NUMBER'),
+        ptrNumber: doctor('DOCTOR_PTR_NUMBER'), s2Number: doctor('DOCTOR_S2_NUMBER'),
+      });
     } catch (err) { res.status(500).json({ error: (err as Error).message }); }
   });
 
@@ -656,10 +686,16 @@ async function startServer() {
   app.put("/api/prescriptions/:id", authenticateToken, requireRole('admin'), async (req, res) => {
     const { medication_name, dosage, instructions } = req.body;
     try {
+      const { rows: [old] } = await pool.query('SELECT patient_id, medication_name FROM prescriptions WHERE id = $1', [req.params.id]);
+      if (!old) return res.status(404).json({ error: 'Prescription not found' });
+      // Changing only the quantity or remarks does not ask again
+      const allergy = medication_name !== old.medication_name ? await allergyConflict(old.patient_id, medication_name) : null;
+      if (allergy && !isConfirmed(req.body.allergy_confirmed)) return refuseAllergy(res, allergy);
       await pool.query(
         'UPDATE prescriptions SET medication_name=$1, dosage=$2, instructions=$3 WHERE id=$4',
         [medication_name||null, dosage||null, instructions||null, req.params.id]
       );
+      if (allergy) await logAudit(req, 'UPDATE', 'prescription', req.params.id, `Changed prescription for patient ${old.patient_id}. Doctor confirmed it after the allergy warning: ${allergy}`);
       res.json({ success: true });
     } catch (err) { res.status(500).json({ error: (err as Error).message }); }
   });

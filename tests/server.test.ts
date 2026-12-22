@@ -57,7 +57,7 @@ before(async () => {
     cwd: folder,
     env: {
       PATH: process.env.PATH, NODE_ENV: 'production', TZ: 'Asia/Manila', PORT: String(port), DATABASE_URL: db.url, JWT_SECRET,
-      SESSION_SECRET: JWT_SECRET, OLLAMA_HOST: `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`,
+      SESSION_SECRET: JWT_SECRET, CLINIC_ADDRESS: 'Test address', DOCTOR_PRC_NUMBER: 'TEST-1', OLLAMA_HOST: `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`,
     },
   });
   server.stdout!.on('data', d => { output += d; });
@@ -124,6 +124,34 @@ test('double booking is refused with a clear message', async () => {
   const second = await call(STAFF, 'POST', '/api/appointments', { ...booking, patient_id: 'p2' });
   assert.equal(second.status, 409);
   assert.match(second.data.error, /already booked/);
+});
+
+test('a medicine that matches a recorded allergy needs a confirmation, which is logged', async () => {
+  await db.pool.query(`INSERT INTO patient_medical_history (patient_id, past_medical) VALUES ('p2', '{"allergies":{"checked":true,"notes":"Penicillin"}}')`);
+  const rx = { patient_id: 'p2', type: 'typed', medication_name: 'Amoxicillin 500mg' };
+  const refused = await call(DOCTOR, 'POST', '/api/prescriptions', rx);
+  assert.equal(refused.status, 409);
+  assert.equal(refused.data.error, 'Amoxicillin 500mg is in the penicillin family. Recorded allergy: Penicillin');
+  const safe = await call(DOCTOR, 'POST', '/api/prescriptions', { ...rx, medication_name: 'Cetirizine' });
+  assert.equal(safe.status, 200);
+  assert.equal((await call(DOCTOR, 'PUT', `/api/prescriptions/${safe.data.id}`, { medication_name: 'Amoxicillin' })).status, 409);
+  assert.equal((await call(DOCTOR, 'GET', '/api/prescriptions/p2')).data.length, 1);
+
+  const saved = await call(DOCTOR, 'POST', '/api/prescriptions', { ...rx, allergy_confirmed: true });
+  assert.equal(saved.status, 200);
+  const { rows } = await db.pool.query("SELECT description FROM audit_logs WHERE entity_id = $1", [saved.data.id]);
+  assert.match(rows[0].description, /Doctor confirmed it after the allergy warning: Amoxicillin 500mg is in the penicillin family/);
+  // The same medicine with new remarks does not ask again
+  assert.equal((await call(DOCTOR, 'PUT', `/api/prescriptions/${saved.data.id}`, { medication_name: 'Amoxicillin 500mg', instructions: 'After meals' })).status, 200);
+});
+
+test('doctor details for printing are blank when there are several doctors', async () => {
+  const one = (await call(STAFF, 'GET', '/api/clinic-details')).data;
+  assert.deepEqual([one.address, one.prcNumber, one.ptrNumber], ['Test address', 'TEST-1', '']);
+  await db.pool.query(`INSERT INTO admin_users (id, email, name, password_hash, role) VALUES ('doctor-002', 'd2@test.local', 'Second', 'x', 'admin')`);
+  const two = (await call(STAFF, 'GET', '/api/clinic-details')).data;
+  await db.pool.query("DELETE FROM admin_users WHERE id = 'doctor-002'");
+  assert.deepEqual([two.address, two.prcNumber], ['Test address', '']);
 });
 
 test('a patient can cancel with the confirmation link', async () => {

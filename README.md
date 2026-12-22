@@ -99,6 +99,7 @@ Settings are in `.env`. See `.env.example` for the full list.
 | `JWT_SECRET`, `SESSION_SECRET` | Created by the setup script. The app does not start if `JWT_SECRET` has fewer than 32 characters |
 | `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASS`, `EMAIL_FROM` | Email for password reset codes |
 | `SMS_API_URL`, `SMS_API_KEY`, `SMS_SENDER_NAME` | SMS reminders through Semaphore. Without a key, messages are only logged |
+| `CLINIC_ADDRESS`, `CLINIC_PHONE`, `DOCTOR_NAME`, `DOCTOR_PRC_NUMBER`, `DOCTOR_PTR_NUMBER`, `DOCTOR_S2_NUMBER` | Printed on prescriptions. Empty settings print as blank lines. Doctor details are printed only when the clinic has one doctor account |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL`, `GOOGLE_ALLOWED_EMAILS` | Google sign in |
 | `OLLAMA_HOST`, `DOCKER_OLLAMA_HOST`, `DEFAULT_MODEL`, `OLLAMA_TIMEOUT_MS` | AI |
 
@@ -164,7 +165,7 @@ psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -f database/full_sc
 * Patient verification by the doctor
 * Consultation records with vitals, findings, assessment and review
 * Procedures with signed consent
-* Typed or photo prescriptions
+* Typed or photo prescriptions, with a printable A5 page and allergy warnings
 * Queue with ordering and status
 * Appointments with confirmation links, SMS reminders 48 and 24 hours before, and no show detection
 * Patient record printing with filters

@@ -1,9 +1,11 @@
-import { Activity } from 'lucide-react';
+import { LOGO_SHAPES, LOGO_VIEW_BOX } from '../lib/logo';
 
 export default function LogoMark({ className = '' }: { className?: string }) {
   return (
-    <span aria-hidden className={`flex size-8 shrink-0 items-center justify-center rounded-panel bg-accent text-on-accent ${className}`}>
-      <Activity className="size-[18px]" />
-    </span>
+    <svg aria-hidden viewBox={LOGO_VIEW_BOX} className={`size-9 shrink-0 text-accent ${className}`}>
+      {LOGO_SHAPES.map(({ d, stroke }) => stroke
+        ? <path key={d} d={d} fill="none" stroke="currentColor" strokeWidth={stroke} />
+        : <path key={d} d={d} fill="currentColor" fillRule="evenodd" />)}
+    </svg>
   );
 }

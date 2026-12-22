@@ -157,7 +157,7 @@ export default function DetailPanel({ patient, token, role, onClose, onRefresh, 
         )}
       </div>
     ),
-    rx: () => <PrescriptionSection patientId={patient.id} token={token} role={role} />,
+    rx: () => <PrescriptionSection patient={shown} allergy={allergy ? allergy.notes : null} token={token} role={role} />,
     files: () => <RecordFiles patientId={patient.id} files={files} token={token} canEdit={isStaff} onChanged={loadData} />,
   };
 
