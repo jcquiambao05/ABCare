@@ -114,10 +114,10 @@ FROM (VALUES
 ) t(k, patient_id, status, remarks, minutes);
 
 -- ── Appointments: past, today and the next 4 weeks ─────────────────────────
-INSERT INTO appointments (id, patient_id, created_by, title, appointment_date, appointment_time, status, frequency, created_at)
+INSERT INTO appointments (id, patient_id, created_by, doctor_id, title, appointment_date, appointment_time, status, frequency, created_at)
 SELECT 'demo-a-' || day || '-' || k,
        'pat-0' || lpad((1 + (((ago % 30) + 30) * 13 + k * 7) % 30)::text, 2, '0'),
-       'doctor-001',
+       'doctor-001', 'doctor-001',
        (ARRAY['Follow-up Consultation', 'Check-up', 'Blood pressure check', 'Lab results review', 'Prescription refill'])[1 + pg_temp.pct('title' || day || k) % 5],
        day, slot,
        CASE

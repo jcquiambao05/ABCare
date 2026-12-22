@@ -40,23 +40,23 @@ async function sendOtpEmail(toEmail: string, otp: string, userName: string): Pro
   }
   try {
     await transport.sendMail({
-      from: process.env.EMAIL_FROM || 'ABCare OmniFlow <noreply@abcclinic.com>',
+      from: process.env.EMAIL_FROM || 'ABCare <noreply@abcclinic.com>',
       to: toEmail,
-      subject: `ABCare OmniFlow — Your verification code: ${otp}`,
+      subject: `ABCare — Your verification code: ${otp}`,
       html: `
         <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:420px;margin:0 auto;padding:24px;">
           <div style="background:#10b981;width:44px;height:44px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;margin-bottom:20px;">
             <span style="color:white;font-weight:bold;font-size:18px;">A</span>
           </div>
           <h2 style="color:#111827;margin:0 0 8px;">Password Reset Code</h2>
-          <p style="color:#6b7280;margin:0 0 24px;">Hi ${userName}, use this code to reset your ABCare OmniFlow password:</p>
+          <p style="color:#6b7280;margin:0 0 24px;">Hi ${userName}, use this code to reset your ABCare password:</p>
           <div style="background:#f0fdf4;border:2px solid #10b981;border-radius:12px;padding:20px;text-align:center;margin-bottom:24px;">
             <span style="font-size:36px;font-weight:800;letter-spacing:8px;color:#065f46;">${otp}</span>
           </div>
           <p style="color:#9ca3af;font-size:13px;margin:0;">This code expires in <strong>10 minutes</strong>. If you did not request this, ignore this email.</p>
         </div>
       `,
-      text: `Hi ${userName},\n\nYour ABCare OmniFlow password reset code is: ${otp}\n\nThis code expires in 10 minutes.`,
+      text: `Hi ${userName},\n\nYour ABCare password reset code is: ${otp}\n\nThis code expires in 10 minutes.`,
     });
     console.log(`[EMAIL] OTP sent to ${toEmail}`);
     return true;
@@ -783,7 +783,7 @@ export default function initAuthRoutes(pool: Pool) {
       // Generate TOTP secret — stored locally, no internet needed
       const secret = speakeasy.generateSecret({
         name: `ABCare (${user.email})`,
-        issuer: 'ABCare OmniFlow'
+        issuer: 'ABCare'
       });
 
       // Store temp secret (not active until verified)

@@ -1,0 +1,149 @@
+/** Starts the real server in an empty folder, so it cannot read .env or write to uploads/. */
+import assert from 'node:assert/strict';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import jwt from 'jsonwebtoken';
+import { startTestDb } from './testDb.js';
+
+const JWT_SECRET = 'test-secret-that-is-longer-than-32-characters';
+const tokenOf = (id: string, role: string) => jwt.sign({ userId: id, email: `${role}@test.local`, role }, JWT_SECRET);
+const STAFF = tokenOf('staff-001', 'staff');
+const DOCTOR = tokenOf('doctor-001', 'admin');
+const SUPERADMIN = tokenOf('superadmin-001', 'superadmin');
+
+let db: Awaited<ReturnType<typeof startTestDb>>;
+let server: ChildProcess;
+let base = '';
+const folder = mkdtempSync(path.join(tmpdir(), 'abccare-test-'));
+const prompts: string[] = [];
+
+const ollama = createServer((req, res) => {
+  let body = '';
+  req.on('data', chunk => { body += chunk; }).on('end', () => {
+    if (req.url === '/api/chat') prompts.push(body);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(req.url === '/api/tags' ? { models: [{ name: 'llama3.2:latest' }] } : { message: { content: 'ok' } }));
+  });
+});
+
+const freePort = () => new Promise<number>(resolve => {
+  const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as AddressInfo; s.close(() => resolve(port)); });
+});
+
+async function call(token: string, method: string, url: string, body?: unknown) {
+  const form = body instanceof FormData;
+  const res = await fetch(base + url, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, ...(form ? {} : { 'Content-Type': 'application/json' }) },
+    body: form ? body : body && JSON.stringify(body),
+  });
+  return { status: res.status, data: await res.json() as any };
+}
+
+before(async () => {
+  db = await startTestDb();
+  await db.pool.query(`INSERT INTO patients (id, full_name) VALUES ('p1', 'Test One'), ('p2', 'Test Two')`);
+  await db.pool.query(`INSERT INTO consultation_records (id, patient_id, assessment_plan, doctor_notes) VALUES ('c1', 'p1', 'Rest', 'PRIVATE-NOTE')`);
+  await new Promise<void>(resolve => ollama.listen(0, '127.0.0.1', resolve));
+  const port = await freePort();
+  base = `http://127.0.0.1:${port}`;
+  let output = '';
+  server = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), path.resolve('server.ts')], {
+    cwd: folder,
+    env: {
+      PATH: process.env.PATH, NODE_ENV: 'production', TZ: 'Asia/Manila', PORT: String(port), DATABASE_URL: db.url, JWT_SECRET,
+      SESSION_SECRET: JWT_SECRET, OLLAMA_HOST: `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`,
+    },
+  });
+  server.stdout!.on('data', d => { output += d; });
+  server.stderr!.on('data', d => { output += d; });
+  for (let tries = 0; ; tries++) {
+    try { if ((await fetch(`${base}/api/health`)).ok) break; } catch { /* still starting */ }
+    if (tries > 60 || server.exitCode !== null) throw new Error(`Server did not start:\n${output}`);
+    await new Promise(r => setTimeout(r, 500));
+  }
+});
+after(async () => {
+  if (server && server.exitCode === null) { server.kill(); await new Promise(r => server.once('exit', r)); }
+  ollama.close();
+  await db?.stop();
+  rmSync(folder, { recursive: true, force: true });
+});
+
+test('doctor notes are sent to the doctor and superadmin, never to staff', async () => {
+  for (const url of ['/api/patients/p1', '/api/consultation-records/p1']) {
+    const staff = await call(STAFF, 'GET', url);
+    assert.equal(staff.status, 200);
+    assert.match(JSON.stringify(staff.data), /Rest/);
+    assert.doesNotMatch(JSON.stringify(staff.data), /PRIVATE-NOTE|doctor_notes/);
+    for (const token of [DOCTOR, SUPERADMIN]) assert.match(JSON.stringify((await call(token, 'GET', url)).data), /PRIVATE-NOTE/);
+  }
+});
+
+test('the AI summary for staff does not use doctor notes', async () => {
+  prompts.length = 0;
+  await call(STAFF, 'POST', '/api/ai/summarize-patient', { patient_id: 'p1' });
+  await call(DOCTOR, 'POST', '/api/ai/summarize-patient', { patient_id: 'p1' });
+  assert.equal(prompts.length, 2);
+  assert.doesNotMatch(prompts[0], /PRIVATE-NOTE/);
+  assert.match(prompts[1], /PRIVATE-NOTE/);
+});
+
+test('files uploaded in the same second are all kept', async () => {
+  const uploads = await Promise.all(Array.from({ length: 8 }, (_, i) => {
+    const form = new FormData();
+    form.append('file', new Blob([`file ${i}`], { type: 'image/png' }), 'chart.png');
+    return call(STAFF, 'POST', `/api/patients/${i % 2 ? 'p1' : 'p2'}/chart-image`, form);
+  }));
+  assert.equal(new Set(uploads.map(u => u.data.path)).size, 8);
+  assert.equal(readdirSync(path.join(folder, 'uploads/charts')).length, 8);
+});
+
+test('the assistant gets queue counts for the whole month', async () => {
+  await db.pool.query(`INSERT INTO queue (patient_id, position, queued_date)
+    SELECT 'p1', 1, d::date FROM generate_series(CURRENT_DATE - 40, CURRENT_DATE, '1 day') d`);
+  const { rows: [real] } = await db.pool.query(`SELECT
+    COUNT(*) FILTER (WHERE queued_date >= date_trunc('week', CURRENT_DATE)) AS week,
+    COUNT(*) FILTER (WHERE queued_date >= date_trunc('month', CURRENT_DATE)) AS month FROM queue`);
+  prompts.length = 0;
+  await call(STAFF, 'POST', '/api/chat', { message: 'How busy is the clinic?' });
+  assert.match(prompts[0], /Today's queue: 1 total/);
+  assert.ok(prompts[0].includes(`This week's queue entries: ${real.week}\\n`));
+  assert.ok(prompts[0].includes(`This month's queue entries: ${real.month}\\n`));
+});
+
+test('double booking is refused with a clear message', async () => {
+  await db.pool.query(`INSERT INTO doctor_schedules (doctor_id, day_of_week, start_time, end_time) VALUES ('doctor-001', 1, '09:00', '10:00')`);
+  const booking = { patient_id: 'p1', doctor_id: 'doctor-001', appointment_date: '2030-01-07', appointment_time: '09:00' };
+  assert.equal((await call(STAFF, 'POST', '/api/appointments', booking)).status, 200);
+  const second = await call(STAFF, 'POST', '/api/appointments', { ...booking, patient_id: 'p2' });
+  assert.equal(second.status, 409);
+  assert.match(second.data.error, /already booked/);
+});
+
+test('a patient can cancel with the confirmation link', async () => {
+  const { data: a } = await call(STAFF, 'POST', '/api/appointments', { patient_id: 'p2', appointment_date: '2030-01-08' });
+  await db.pool.query("UPDATE appointments SET status = 'pending' WHERE id = $1", [a.id]);
+  const { data } = await call(STAFF, 'POST', `/api/appointments/${a.id}/resend-token`);
+  const token = new URL(data.confirm_link).searchParams.get('token')!;
+  assert.match(await (await fetch(`${base}/confirm?token=${token}`)).text(), /Clinic Doctor/);
+  const send = async () => (await fetch(`${base}/api/appointments/confirm`, { method: 'POST', body: new URLSearchParams({ token, action: 'cancelled' }) })).text();
+  assert.match(await send(), /has been cancelled/);
+  assert.match(await send(), /already been processed/);
+  const { rows } = await db.pool.query('SELECT status, cancelled_by FROM appointments WHERE id = $1', [a.id]);
+  assert.deepEqual(rows[0], { status: 'cancelled', cancelled_by: 'patient' });
+});
+
+test('a patient with logged appointments can be permanently deleted', async () => {
+  const { rows: [a] } = await db.pool.query("SELECT id FROM appointments WHERE patient_id = 'p1' LIMIT 1");
+  await db.pool.query("INSERT INTO sms_log (appointment_id, phone_number, message_type) VALUES ($1, '0', 'test')", [a.id]);
+  assert.equal((await call(STAFF, 'DELETE', '/api/patients/p1/permanent')).status, 403);
+  assert.equal((await call(SUPERADMIN, 'DELETE', '/api/patients/p1/permanent')).status, 200);
+  const { rows } = await db.pool.query("SELECT (SELECT COUNT(*) FROM patients WHERE id = 'p1')::int AS p1, (SELECT COUNT(*) FROM patients WHERE id = 'p2')::int AS p2");
+  assert.deepEqual(rows[0], { p1: 0, p2: 1 });
+});

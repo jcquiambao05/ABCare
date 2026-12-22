@@ -57,7 +57,7 @@ export default function Sidebar({ activeTab, setActiveTab, onLogout, role, displ
         <div className={`flex items-center gap-2.5 py-1 ${sidebarCompact ? 'justify-center' : 'justify-center xl:justify-start xl:px-1.5'}`}>
           <LogoMark />
           <div className={wide}>
-            <p className="text-15 font-semibold leading-tight text-text">OmniFlow</p>
+            <p className="text-15 font-semibold leading-tight text-text">ABCare</p>
             <p className="text-12 text-text-muted">ABCare Clinic</p>
           </div>
         </div>

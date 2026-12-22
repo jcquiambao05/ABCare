@@ -132,6 +132,7 @@ CREATE TABLE IF NOT EXISTS consultation_records (
   reviewer_notes               TEXT,
   raw_ocr_text                 TEXT,
   confidence_score             REAL,
+  vitals                       JSONB NOT NULL DEFAULT '{}',
   created_at                   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at                   TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -214,6 +215,7 @@ CREATE TABLE IF NOT EXISTS appointments (
   id               TEXT PRIMARY KEY DEFAULT gen_random_uuid()::TEXT,
   patient_id       TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
   created_by       TEXT NOT NULL,
+  doctor_id        TEXT REFERENCES admin_users(id) ON DELETE SET NULL,
   title            TEXT NOT NULL DEFAULT 'Follow-up Consultation',
   notes            TEXT,
   appointment_date DATE NOT NULL,
@@ -228,12 +230,17 @@ CREATE TABLE IF NOT EXISTS appointments (
                    CHECK (booking_type IN ('standard', 'walk_in')),
   sms_sent         BOOLEAN NOT NULL DEFAULT FALSE,
   sms_sent_at      TIMESTAMP,
+  confirmed_at     TIMESTAMP,
+  attended_at      TIMESTAMP,
+  no_show_at       TIMESTAMP,
+  cancelled_by     TEXT,
   created_at       TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_appt_patient_id ON appointments(patient_id);
 CREATE INDEX IF NOT EXISTS idx_appt_date       ON appointments(appointment_date);
 CREATE INDEX IF NOT EXISTS idx_appt_status     ON appointments(status);
+CREATE INDEX IF NOT EXISTS idx_appt_doctor_date ON appointments(doctor_id, appointment_date);
 
 -- ============================================================
 -- 11. DEFAULT ACCOUNTS
@@ -365,6 +372,7 @@ CREATE TABLE IF NOT EXISTS doctor_schedules (
 );
 
 CREATE INDEX IF NOT EXISTS idx_doctor_schedules_doctor ON doctor_schedules(doctor_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_doctor_schedules_day ON doctor_schedules(doctor_id, day_of_week);
 
 -- Schedule blocks (holidays, leave)
 CREATE TABLE IF NOT EXISTS schedule_blocks (

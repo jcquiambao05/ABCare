@@ -177,7 +177,7 @@ export default function App() {
   if (isLoading) return (
     <div role="status" className="flex min-h-screen flex-col items-center justify-center gap-3 bg-bg">
       <LogoMark className="animate-pulse" />
-      <span className="text-15 font-semibold text-text">ABCare OmniFlow</span>
+      <span className="text-15 font-semibold text-text">ABCare</span>
       <span className="sr-only">Loading</span>
     </div>
   );

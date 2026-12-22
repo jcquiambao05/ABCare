@@ -1,4 +1,4 @@
-# ABCare OmniFlow
+# ABCare
 
 Clinic management system for ABC MD Medical Clinic. It manages patient records, consultations, appointments, the queue, prescriptions and procedures, with access based on user role.
 
@@ -132,6 +132,8 @@ cp .env.example .env     # set JWT_SECRET and SESSION_SECRET
 bash manage.sh dev       # starts Supabase and the app
 bash manage.sh dev-stop  # stops the app. Add --all to stop Supabase
 ```
+
+Run the tests with `npm test`. They need Docker, and use a temporary database that is removed afterwards.
 
 On a new Supabase database, load the schema once:
 

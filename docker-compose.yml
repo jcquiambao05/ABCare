@@ -85,7 +85,7 @@ services:
       EMAIL_PORT: ${EMAIL_PORT:-587}
       EMAIL_USER: ${EMAIL_USER:-}
       EMAIL_PASS: ${EMAIL_PASS:-}
-      EMAIL_FROM: ${EMAIL_FROM:-ABCare OmniFlow <noreply@abcclinic.com>}
+      EMAIL_FROM: ${EMAIL_FROM:-ABCare <noreply@abcclinic.com>}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

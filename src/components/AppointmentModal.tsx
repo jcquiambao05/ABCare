@@ -108,6 +108,7 @@ export default function AppointmentModal({ token, patientId, patientName, defaul
   const save = async () => {
     const found: Record<string, string> = {};
     if (!patient) found.patient = 'Select a patient from the list.';
+    if (doctors.length > 1 && !doctorId) found.doctor = 'Select a doctor.';
     if (closed) found.date = `This date cannot be booked: ${closed}.`;
     if (!form.title.trim()) found.title = 'Title is required.';
     if (form.frequency !== 'once' && form.endDate && form.endDate <= form.date) found.endDate = 'The end date must be after the appointment.';
@@ -120,6 +121,7 @@ export default function AppointmentModal({ token, patientId, patientName, defaul
         method: 'POST',
         body: JSON.stringify({
           patient_id: patient!.id,
+          doctor_id: doctorId || null,
           title: form.title.trim(),
           notes: form.notes.trim() || null,
           appointment_date: form.date,
@@ -168,7 +170,8 @@ export default function AppointmentModal({ token, patientId, patientName, defaul
 
         <Input label="Title" value={form.title} error={errors.title} onChange={e => set({ title: e.target.value })} />
         {doctors.length > 1 && (
-          <Select label="Doctor" value={doctorId} onChange={e => setDoctorId(e.target.value)} hint={doctorId ? undefined : 'Select a doctor to see the free times.'}>
+          <Select label="Doctor" value={doctorId} error={errors.doctor}
+            onChange={e => { setDoctorId(e.target.value); setErrors(({ doctor: _, ...rest }) => rest); }} hint={doctorId ? undefined : 'Select a doctor to see the free times.'}>
             <option value="">Select a doctor</option>
             {doctors.map(d => <option key={d.id} value={d.id}>{d.display_name || d.name}</option>)}
           </Select>

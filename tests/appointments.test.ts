@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import { after, before, beforeEach, test } from 'node:test';
+import { createAppointments, prepareAppointments } from '../src/clinic/appointments.js';
+import { startTestDb } from './testDb.js';
+
+const DAY = '2030-01-07'; // Monday
+const STAFF = { id: 'staff-001' };
+const DOCTOR = 'doctor-001';
+
+let db: Awaited<ReturnType<typeof startTestDb>>;
+let appointments: ReturnType<typeof createAppointments>;
+
+before(async () => {
+  db = await startTestDb();
+  appointments = createAppointments(db.pool);
+  await db.pool.query(`INSERT INTO patients (id, full_name) VALUES ('p1', 'Test One'), ('p2', 'Test Two')`);
+  await db.pool.query(`INSERT INTO doctor_schedules (doctor_id, day_of_week, start_time, end_time) VALUES ('${DOCTOR}', 1, '09:00', '10:30')`);
+  await db.pool.query(`INSERT INTO schedule_blocks (doctor_id, block_date) VALUES ('${DOCTOR}', '2030-01-14')`);
+});
+after(() => db?.stop());
+beforeEach(async () => {
+  await db.pool.query('DELETE FROM appointment_status_log');
+  await db.pool.query('DELETE FROM appointments');
+  await db.pool.query("DELETE FROM admin_users WHERE id = 'doctor-002'");
+});
+
+const book = (time: string | null, patient = 'p1', date = DAY) =>
+  appointments.book({ patient_id: patient, appointment_date: date, appointment_time: time }, STAFF);
+const log = async (id: string) =>
+  (await db.pool.query('SELECT old_status, new_status, changed_by FROM appointment_status_log WHERE appointment_id = $1 ORDER BY id', [id])).rows
+    .map(r => `${r.old_status}>${r.new_status} by ${r.changed_by}`);
+const slot = async (time: string) => (await appointments.freeSlots(DOCTOR, DAY)).slots.find(s => s.time === time);
+
+test('a slot booked by staff is taken for the doctor', async () => {
+  const a = await book('09:00');
+  assert.equal(a.doctor_id, DOCTOR);
+  assert.equal((await slot('09:00'))?.available, false);
+  await assert.rejects(book('09:00', 'p2'), { httpStatus: 409 });
+});
+
+test('two bookings at the same moment: only one succeeds', async () => {
+  const results = await Promise.allSettled([book('09:30'), book('09:30', 'p2')]);
+  assert.deepEqual(results.map(r => r.status).sort(), ['fulfilled', 'rejected']);
+});
+
+test('blocked days and times outside the schedule are refused', async () => {
+  await assert.rejects(book('09:00', 'p1', '2030-01-14'), { httpStatus: 409 });
+  await assert.rejects(book('15:00'), { httpStatus: 409 });
+});
+
+test('a day without a schedule accepts any time', async () => {
+  assert.equal((await book('15:00', 'p1', '2030-01-08')).status, 'confirmed');
+});
+
+test('with several doctors, staff must select one', async () => {
+  await db.pool.query(`INSERT INTO admin_users (id, email, name, password_hash, role) VALUES ('doctor-002', 'd2@test.local', 'Second', 'x', 'admin')`);
+  await assert.rejects(book('09:00'), { httpStatus: 400 });
+  const input = { patient_id: 'p1', appointment_date: DAY, appointment_time: '09:00' };
+  assert.equal((await appointments.book({ ...input, doctor_id: 'doctor-002' }, STAFF)).doctor_id, 'doctor-002');
+  assert.equal((await slot('09:00'))?.available, true); // the first doctor is still free
+});
+
+test('an edit cannot move onto a taken slot, and can keep its own', async () => {
+  await book('09:00');
+  const b = await book('09:30', 'p2');
+  await assert.rejects(appointments.edit(b.id, { appointment_date: DAY, appointment_time: '09:00' }, STAFF), { httpStatus: 409 });
+  await appointments.edit(b.id, { title: 'Check-up', appointment_date: DAY, appointment_time: '09:30:00' }, STAFF);
+  await appointments.edit(b.id, { appointment_date: DAY, appointment_time: '10:00' }, STAFF);
+  assert.equal((await slot('09:30'))?.available, true);
+});
+
+test('cancelling frees the slot and is logged once', async () => {
+  const a = await book('09:00');
+  await appointments.changeStatus(a.id, ['confirmed', 'cancelled'], 'cancelled', STAFF);
+  await appointments.changeStatus(a.id, ['confirmed', 'cancelled'], 'cancelled', STAFF);
+  assert.equal((await slot('09:00'))?.available, true);
+  assert.deepEqual(await log(a.id), ['none>confirmed by staff-001', 'confirmed>cancelled by staff-001']);
+  const { rows } = await db.pool.query('SELECT cancelled_by FROM appointments WHERE id = $1', [a.id]);
+  assert.equal(rows[0].cancelled_by, 'staff-001');
+});
+
+test('a cancelled appointment cannot be brought back onto a taken slot', async () => {
+  const a = await book('09:00');
+  await appointments.changeStatus(a.id, ['confirmed'], 'cancelled', STAFF);
+  await book('09:00', 'p2');
+  await assert.rejects(appointments.edit(a.id, { appointment_date: DAY, appointment_time: '09:00', status: 'confirmed' }, STAFF), { httpStatus: 409 });
+});
+
+test('only a confirmed appointment can be attended', async () => {
+  const a = await book('09:00');
+  await appointments.changeStatus(a.id, ['confirmed'], 'attended', STAFF);
+  await assert.rejects(appointments.changeStatus(a.id, ['confirmed'], 'attended', STAFF), { httpStatus: 400 });
+  await assert.rejects(appointments.changeStatus('missing', ['confirmed'], 'attended', STAFF), { httpStatus: 404 });
+});
+
+test('missed appointments are logged with their real old status', async () => {
+  const a = await book(null, 'p1', '2020-01-07');
+  const b = await book('09:00');
+  assert.deepEqual((await appointments.markNoShows()).map(m => m.id), [a.id]);
+  assert.deepEqual(await log(a.id), ['none>confirmed by staff-001', 'confirmed>no_show by system']);
+  assert.equal((await log(b.id)).length, 1);
+  assert.deepEqual(await appointments.markNoShows(), []);
+});
+
+test('an older database gets the doctor of its existing appointments', async () => {
+  const a = await book('09:00');
+  await db.pool.query(`ALTER TABLE appointments DROP COLUMN doctor_id, DROP COLUMN confirmed_at, DROP COLUMN attended_at, DROP COLUMN no_show_at, DROP COLUMN cancelled_by`);
+  await prepareAppointments(db.pool);
+  await prepareAppointments(db.pool);
+  const { rows } = await db.pool.query('SELECT doctor_id FROM appointments WHERE id = $1', [a.id]);
+  assert.equal(rows[0].doctor_id, DOCTOR);
+  assert.equal((await slot('09:00'))?.available, false);
+});

@@ -23,7 +23,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
       <main className="flex min-w-0 flex-1 flex-col overflow-y-auto px-6 py-8 md:px-12">
         <div className="flex items-center gap-2.5">
           <LogoMark />
-          <span className="text-15 font-semibold">ABCare OmniFlow</span>
+          <span className="text-15 font-semibold">ABCare</span>
         </div>
         <div className="flex flex-1 justify-center py-12">
           <div className="my-auto w-full max-w-[380px]">{children}</div>
@@ -34,7 +34,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
         </footer>
       </main>
 
-      <aside aria-label="About ABCare OmniFlow"
+      <aside aria-label="About ABCare"
         className="hidden min-w-0 flex-1 flex-col justify-center gap-8 overflow-y-auto border-l border-border bg-muted-bg p-12 lg:flex">
         <h2 className="max-w-[520px] text-24 font-semibold tracking-[-.01em]">
           Every patient, visit and queue in one calm workspace.
