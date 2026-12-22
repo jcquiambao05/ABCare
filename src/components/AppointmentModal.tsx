@@ -18,7 +18,7 @@ interface Props {
 interface PatientOption { id: string; full_name: string; }
 interface Doctor { id: string; name: string; display_name: string | null; }
 interface Booked { visits: number; skipped: { date: string; reason: string }[]; }
-interface Slot { time: string; available: boolean; appointment_count: number; }
+interface Slot { time: string; available: boolean; past: boolean; appointment_count: number; }
 
 type Frequency = 'once' | 'weekly' | 'monthly' | 'yearly';
 
@@ -113,6 +113,7 @@ export default function AppointmentModal({ token, patientId, patientName, defaul
     if (doctors.length > 1 && !doctorId) found.doctor = 'Select a doctor.';
     if (closed) found.date = `This date cannot be booked: ${closed}.`;
     if (!form.title.trim()) found.title = 'Title is required.';
+    if (slots.length && !form.time) found.time = slots.some(s => s.available) ? 'Choose a time.' : 'No times are left on this day. Choose another date.';
     if (form.frequency !== 'once' && form.endDate && form.endDate <= form.date) found.endDate = 'The end date must be after the appointment.';
     setErrors(found);
     if (Object.keys(found).length) return;
@@ -192,7 +193,7 @@ export default function AppointmentModal({ token, patientId, patientName, defaul
             {doctors.map(d => <option key={d.id} value={d.id}>{d.display_name || d.name}</option>)}
           </Select>
         )}
-        <DatePicker label="Date" value={form.date} onChange={date => set({ date })} disabledReason={closedReason} error={errors.date} />
+        <DatePicker label="Date" value={form.date} onChange={date => { set({ date }); setErrors(({ time: _, ...rest }) => rest); }} disabledReason={closedReason} error={errors.date} />
 
         {slotsLoading ? <p role="status" className="flex items-center gap-2 text-13 text-text-muted"><Spinner /> Loading free times</p>
           : closed ? <p className="text-13 text-text-muted">Choose an open date to see the free times.</p>
@@ -204,7 +205,7 @@ export default function AppointmentModal({ token, patientId, patientName, defaul
                   const selected = form.time === s.time;
                   return (
                     <button key={s.time} type="button" disabled={!s.available} aria-pressed={selected} onClick={() => set({ time: s.time })}
-                      title={s.available ? (s.appointment_count ? `${s.appointment_count} booked` : undefined) : 'Fully booked'}
+                      title={s.available ? (s.appointment_count ? `${s.appointment_count} booked` : undefined) : s.past ? 'Already passed' : 'Fully booked'}
                       className={`h-[30px] rounded-full border px-3 text-13 font-medium transition-colors duration-150 ease-out disabled:cursor-not-allowed
                         ${selected ? 'border-accent bg-accent text-on-accent' : s.available ? 'cursor-pointer border-border hover:border-accent hover:bg-accent-soft' : 'border-border-subtle text-text-muted line-through opacity-60'}`}>
                       {formatTime(s.time)}
@@ -212,6 +213,7 @@ export default function AppointmentModal({ token, patientId, patientName, defaul
                   );
                 })}
               </div>
+              {errors.time && <p role="alert" className="text-12 text-danger-text">{errors.time}</p>}
             </div>
           ) : <Input label="Time" type="time" value={form.time} onChange={e => set({ time: e.target.value })} hint={doctorId ? 'No schedule is set for this day, so any time can be booked.' : undefined} />}
 

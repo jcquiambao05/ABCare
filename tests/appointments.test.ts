@@ -24,6 +24,8 @@ beforeEach(async () => {
   await db.pool.query("DELETE FROM admin_users WHERE id = 'doctor-002'");
 });
 
+/** The same module with the clock set to this Manila time */
+const at = (time: string) => createAppointments(db.pool, () => new Date(`${time}:00+08:00`));
 const book = (time: string | null, patient = 'p1', date = DAY) =>
   appointments.book({ patient_id: patient, appointment_date: date, appointment_time: time }, STAFF);
 const log = async (id: string) =>
@@ -46,6 +48,25 @@ test('two bookings at the same moment: only one succeeds', async () => {
 test('blocked days and times outside the schedule are refused', async () => {
   await assert.rejects(book('09:00', 'p1', '2030-01-14'), { httpStatus: 409 });
   await assert.rejects(book('15:00'), { httpStatus: 409 });
+});
+
+test('times that have passed today are not offered or booked', async () => {
+  const clinic = at(`${DAY}T09:10`);
+  const { slots } = await clinic.freeSlots(DOCTOR, DAY);
+  assert.deepEqual(slots.map(s => [s.time, s.available, s.past]), [['09:00', false, true], ['09:30', true, false], ['10:00', true, false]]);
+  const input = { patient_id: 'p1', appointment_date: DAY };
+  await assert.rejects(clinic.book({ ...input, appointment_time: '09:00' }, STAFF), { httpStatus: 400 });
+  await assert.rejects(clinic.book({ ...input, appointment_date: '2030-01-06' }, STAFF), { httpStatus: 400 });
+  const a = await clinic.book({ ...input, appointment_time: '09:30' }, STAFF);
+  await assert.rejects(clinic.edit(a.id, { appointment_date: DAY, appointment_time: '09:00' }, STAFF), { httpStatus: 400 });
+  assert.equal((await clinic.book(input, STAFF)).appointment_time, null); // today without a time is allowed
+});
+
+test('an appointment whose time has passed can still be edited and attended', async () => {
+  const a = await book('09:00');
+  const clinic = at(`${DAY}T09:20`);
+  await clinic.edit(a.id, { title: 'Check-up', appointment_date: DAY, appointment_time: '09:00' }, STAFF);
+  await clinic.changeStatus(a.id, ['confirmed'], 'attended', STAFF);
 });
 
 test('a day without a schedule accepts any time', async () => {
@@ -94,7 +115,7 @@ test('only a confirmed appointment can be attended', async () => {
 });
 
 test('missed appointments are logged with their real old status', async () => {
-  const a = await book(null, 'p1', '2020-01-07');
+  const a = await at('2020-01-07T08:00').book({ patient_id: 'p1', appointment_date: '2020-01-07' }, STAFF);
   const b = await book('09:00');
   assert.deepEqual((await appointments.markNoShows()).map(m => m.id), [a.id]);
   assert.deepEqual(await log(a.id), ['none>confirmed by staff-001', 'confirmed>no_show by system']);

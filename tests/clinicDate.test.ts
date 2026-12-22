@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addDays, addMonths, clinicToday, longDate, weekday } from '../src/clinic/clinicDate.js';
+import { addDays, addMonths, clinicTime, clinicToday, longDate, weekday } from '../src/clinic/clinicDate.js';
 
 test('the clinic day starts at midnight in Manila, not at 8 AM', () => {
   assert.equal(clinicToday(new Date('2026-12-23T07:30:00+08:00')), '2026-12-23');
   assert.equal(clinicToday(new Date('2026-12-23T00:00:00+08:00')), '2026-12-23');
   assert.equal(clinicToday(new Date('2026-12-22T23:59:00+08:00')), '2026-12-22');
+});
+
+test('the clinic time is Manila time on a 24-hour clock', () => {
+  assert.equal(clinicTime(new Date('2026-12-23T00:05:00+08:00')), '00:05');
+  assert.equal(clinicTime(new Date('2026-12-23T16:30:00+08:00')), '16:30');
 });
 
 test('days move across months and years', () => {

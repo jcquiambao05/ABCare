@@ -7,7 +7,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { addDays, addMonths, weekday } from './clinicDate.js';
+import { addDays, addMonths, clinicTime, clinicToday, weekday } from './clinicDate.js';
 
 export type AppointmentStatus = 'pending' | 'confirmed' | 'attended' | 'no_show' | 'cancelled';
 
@@ -29,7 +29,7 @@ export interface BookingInput extends AppointmentInput {
   booking_type?: string;
 }
 
-export interface Slot { time: string; available: boolean; appointment_count: number }
+export interface Slot { time: string; available: boolean; past: boolean; appointment_count: number }
 export interface DaySlots { blocked: boolean; no_schedule?: boolean; slots: Slot[] }
 
 /** A later visit that was not booked, and why */
@@ -94,7 +94,17 @@ export async function prepareAppointments(db: Db): Promise<void> {
   `);
 }
 
-export function createAppointments(pool: Pool) {
+/** `now` is the clock. Tests set it. */
+export function createAppointments(pool: Pool, now: () => Date = () => new Date()) {
+  const isPast = (date: string, time: string | null) => {
+    const today = clinicToday(now());
+    return date < today || (date === today && time !== null && time.slice(0, 5) < clinicTime(now()));
+  };
+  // The no-show job would mark it as missed and text the patient
+  const refusePast = (date: string, time: string | null) => {
+    if (isPast(date, time)) throw new AppointmentError(400, 'This time has already passed. Choose a later time.');
+  };
+
   async function transaction<T>(work: (db: PoolClient) => Promise<T>): Promise<T> {
     const db = await pool.connect();
     try {
@@ -131,7 +141,8 @@ export function createAppointments(pool: Pool) {
     for (let m = toMinutes(schedule.start_time); m < toMinutes(schedule.end_time); m += schedule.slot_duration_minutes) {
       const time = toTime(m);
       const count = counts.get(time) ?? 0;
-      slots.push({ time, available: count < schedule.max_patients_per_slot, appointment_count: count });
+      const past = isPast(date, time);
+      slots.push({ time, available: !past && count < schedule.max_patients_per_slot, past, appointment_count: count });
     }
     return { blocked: false, no_schedule: false, slots };
   }
@@ -199,6 +210,7 @@ export function createAppointments(pool: Pool) {
       const frequency = input.frequency || 'once';
       const every = Number(input.frequency_every || 1);
       const time = input.appointment_time || null;
+      refusePast(input.appointment_date, time);
       const later = laterDays(input.appointment_date, frequency, every, input.end_date || null);
       const doctorId = await resolveDoctor(db, input.doctor_id, actor.id);
       const seriesId = later.length ? randomUUID() : null;
@@ -246,6 +258,8 @@ export function createAppointments(pool: Pool) {
       const time = input.appointment_time?.slice(0, 5) || null;
       const status = input.status || old.status;
       const moved = date !== old.date || time !== old.time;
+      const open = status === 'pending' || status === 'confirmed';
+      if (open && (moved || status !== old.status)) refusePast(date, time);
       if (old.doctor_id && holdsSlot(status) && (moved || !holdsSlot(old.status))) {
         await claimSlot(db, old.doctor_id, date, time, id);
       }

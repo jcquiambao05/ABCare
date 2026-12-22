@@ -7,6 +7,10 @@ const CLINIC_TIME_ZONE = 'Asia/Manila';
 export const clinicToday = (now: Date = new Date()): string =>
   now.toLocaleDateString('en-CA', { timeZone: CLINIC_TIME_ZONE });
 
+/** "09:05", 24-hour clinic time */
+export const clinicTime = (now: Date = new Date()): string =>
+  now.toLocaleTimeString('en-GB', { timeZone: CLINIC_TIME_ZONE, hour: '2-digit', minute: '2-digit' });
+
 export const addDays = (day: string, days: number): string =>
   new Date(Date.parse(day) + days * 86400000).toISOString().slice(0, 10);
 
