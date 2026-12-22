@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Search } from 'lucide-react';
 import { api } from '../lib/api';
-import { formatTime, localDay } from '../lib/format';
+import { formatDate, formatTime, localDay, plural } from '../lib/format';
 import { isSunday, type ScheduleBlock } from '../lib/schedule';
 import ConfirmLink from './ConfirmLink';
 import { Button, DatePicker, Input, Label, Modal, Notice, Select, Spinner, Tabs, Textarea } from './ui';
@@ -17,6 +17,7 @@ interface Props {
 
 interface PatientOption { id: string; full_name: string; }
 interface Doctor { id: string; name: string; display_name: string | null; }
+interface Booked { visits: number; skipped: { date: string; reason: string }[]; }
 interface Slot { time: string; available: boolean; appointment_count: number; }
 
 type Frequency = 'once' | 'weekly' | 'monthly' | 'yearly';
@@ -45,6 +46,7 @@ export default function AppointmentModal({ token, patientId, patientName, defaul
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const [booked, setBooked] = useState<Booked | null>(null);
   const [confirmLink, setConfirmLink] = useState<string | null>(null);
 
   const [patients, setPatients] = useState<PatientOption[]>([]);
@@ -133,12 +135,26 @@ export default function AppointmentModal({ token, patientId, patientName, defaul
       }, token);
       onSaved();
       if (result.confirm_link) setConfirmLink(result.confirm_link);
+      else if (result.skipped?.length) setBooked(result);
       else onClose();
     } catch (err) { setErrors({ general: (err as Error).message }); }
     finally { setSaving(false); }
   };
 
   if (confirmLink) return <ConfirmLink link={confirmLink} onClose={onClose} />;
+
+  if (booked) return (
+    <Modal title={`${plural(booked.visits, 'visit')} booked, ${booked.skipped.length} skipped`} description="Book the skipped dates on another day if they are needed." onClose={onClose}
+      footer={<Button data-autofocus variant="primary" onClick={onClose}>Done</Button>}>
+      <ul>
+        {booked.skipped.map(s => (
+          <li key={s.date} className="flex gap-3 border-b border-border-subtle py-2 last:border-b-0">
+            <span className="w-28 shrink-0 font-medium">{formatDate(s.date)}</span><span className="text-text-3">{s.reason}</span>
+          </li>
+        ))}
+      </ul>
+    </Modal>
+  );
 
   return (
     <Modal title="Book appointment" description={patientId ? patientName : undefined} onClose={onClose}
@@ -210,6 +226,7 @@ export default function AppointmentModal({ token, patientId, patientName, defaul
             <Input type="date" label="End date (optional)" min={form.date} value={form.endDate} error={errors.endDate} onChange={e => set({ endDate: e.target.value })} />
           </div>
         )}
+        {form.frequency !== 'once' && !form.endDate && <p className="text-12 text-text-muted">Without an end date, visits are booked for one year.</p>}
         <Textarea label="Notes (optional)" rows={2} value={form.notes} onChange={e => set({ notes: e.target.value })} />
       </div>
     </Modal>

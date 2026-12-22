@@ -19,6 +19,7 @@ interface Appointment {
   notes: string | null;
   appointment_date: string; // "2026-12-21"
   appointment_time: string | null;
+  series_id: string | null;
   frequency: string;
   frequency_every: number;
   status: string;
@@ -80,7 +81,7 @@ export default function CalendarPage({ token, role }: { token: string; role: str
   const [failed, setFailed] = useState(false);
   const [view, setView] = useState<'calendar' | 'schedule'>('calendar');
   const [dialog, setDialog] = useState<'book' | 'list' | 'reminders' | null>(null);
-  const [cancelling, setCancelling] = useState<Appointment | null>(null);
+  const [cancelling, setCancelling] = useState<{ appointment: Appointment; following: boolean } | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const canManage = role === 'admin' || role === 'superadmin';
@@ -139,9 +140,9 @@ export default function CalendarPage({ token, role }: { token: string; role: str
     toast.success('Appointment marked as attended.');
     await load();
   });
-  const cancel = (a: Appointment) => act(async () => {
-    await api(`/api/appointments/${a.id}`, { method: 'DELETE' }, token);
-    toast.success('Appointment cancelled.');
+  const cancel = (a: Appointment, following: boolean) => act(async () => {
+    const { cancelled } = await api(`/api/appointments/${a.id}${following ? '?following=true' : ''}`, { method: 'DELETE' }, token);
+    toast.success(following ? `${plural(cancelled, 'appointment')} cancelled.` : 'Appointment cancelled.');
     await load();
   });
   const newLink = (a: Appointment) => act(async () => {
@@ -246,7 +247,9 @@ export default function CalendarPage({ token, role }: { token: string; role: str
                   {dayList.map(a => {
                     const menu: MenuItem[] = [
                       ...(a.status === 'pending' ? [{ label: 'New confirmation link', icon: Link2, onSelect: () => { newLink(a); } }] : []),
-                      { label: 'Cancel appointment', icon: XCircle, danger: true, onSelect: () => setCancelling(a) },
+                      { label: 'Cancel appointment', icon: XCircle, danger: true, onSelect: () => setCancelling({ appointment: a, following: false }) },
+                      ...(a.series_id && (a.status === 'confirmed' || a.status === 'pending')
+                        ? [{ label: 'Cancel this and later visits', icon: XCircle, danger: true, onSelect: () => setCancelling({ appointment: a, following: true }) }] : []),
                     ];
                     return (
                       <li key={a.id} className="border-b border-border-subtle px-4 py-3 last:border-b-0">
@@ -285,8 +288,10 @@ export default function CalendarPage({ token, role }: { token: string; role: str
           message="Every patient with a confirmed appointment two days from now gets a text message, unless one was already sent." />
       )}
       {cancelling && (
-        <ConfirmDialog danger busy={busy} title="Cancel this appointment?" confirmLabel="Cancel appointment" cancelLabel="Keep it" onCancel={() => setCancelling(null)} onConfirm={() => cancel(cancelling)}
-          message={`The appointment of ${cancelling.patient_name} on ${formatDate(cancelling.appointment_date)} will be cancelled. This cannot be undone.`} />
+        <ConfirmDialog danger busy={busy} title={cancelling.following ? 'Cancel this and later visits?' : 'Cancel this appointment?'}
+          confirmLabel={cancelling.following ? 'Cancel visits' : 'Cancel appointment'} cancelLabel="Keep it"
+          onCancel={() => setCancelling(null)} onConfirm={() => cancel(cancelling.appointment, cancelling.following)}
+          message={`The appointment of ${cancelling.appointment.patient_name} on ${formatDate(cancelling.appointment.appointment_date)}${cancelling.following ? ' and all later visits that repeat from it' : ''} will be cancelled. This cannot be undone.`} />
       )}
       {link && <ConfirmLink link={link} onClose={() => setLink(null)} />}
     </div>

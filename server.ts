@@ -873,7 +873,7 @@ async function startServer() {
   app.get("/api/appointments", authenticateToken, requireRole('staff','admin','superadmin'), async (req, res) => {
     const { month, date } = req.query as Record<string, string>;    try {
       let query = `
-        SELECT a.id, a.patient_id, a.created_by, a.doctor_id, a.title, a.notes,
+        SELECT a.id, a.patient_id, a.created_by, a.doctor_id, a.series_id, a.title, a.notes,
           TO_CHAR(a.appointment_date, 'YYYY-MM-DD') AS appointment_date,
           a.appointment_time::text AS appointment_time,
           a.frequency, a.frequency_every,
@@ -956,8 +956,11 @@ async function startServer() {
 
   app.delete("/api/appointments/:id", authenticateToken, requireRole('staff','admin','superadmin'), async (req, res) => {
     try {
+      if (req.query.following === 'true') {
+        return res.json({ success: true, cancelled: await appointments.cancelFollowing(req.params.id, actorOf(req)) });
+      }
       await appointments.changeStatus(req.params.id, ['pending', 'confirmed', 'attended', 'no_show', 'cancelled'], 'cancelled', actorOf(req));
-      res.json({ success: true });
+      res.json({ success: true, cancelled: 1 });
     } catch (err) { sendError(res, err); }
   });
 

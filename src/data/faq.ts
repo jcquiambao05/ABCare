@@ -55,7 +55,7 @@ export const FAQ_DATA: FaqCategory[] = [
       },
       {
         q: 'Can appointments repeat automatically?',
-        a: 'Yes. When creating an appointment, set the Frequency to Weekly, Monthly, or Yearly. Choose "Once" if it does not repeat.',
+        a: 'Yes. When booking, set Repeat to Weekly, Monthly or Yearly. Every visit is added to the calendar until the end date, or for one year without one. Sundays, blocked days and full times are skipped and listed after booking.',
       },
       {
         q: 'How do I cancel an appointment?',

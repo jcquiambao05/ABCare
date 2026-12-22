@@ -102,9 +102,55 @@ test('missed appointments are logged with their real old status', async () => {
   assert.deepEqual(await appointments.markNoShows(), []);
 });
 
+const repeat = (extra: object) => appointments.book({ patient_id: 'p1', appointment_date: DAY, appointment_time: '09:00', ...extra }, STAFF);
+const days = async () => (await db.pool.query("SELECT appointment_date::text AS d FROM appointments WHERE status = 'confirmed' ORDER BY 1")).rows.map(r => r.d);
+
+test('a weekly appointment books each visit and reports the ones it skips', async () => {
+  await book('09:00', 'p2', '2030-01-28'); // full. 2030-01-14 is blocked
+  const r = await repeat({ frequency: 'weekly', end_date: '2030-02-04' });
+  assert.equal(r.visits, 3);
+  assert.deepEqual(r.skipped.map((s: { date: string }) => s.date), ['2030-01-14', '2030-01-28']);
+  assert.deepEqual(await days(), ['2030-01-07', '2030-01-21', '2030-01-28', '2030-02-04']);
+});
+
+test('monthly visits skip Sundays and keep the day of the month', async () => {
+  const r = await repeat({ appointment_date: '2030-01-31', frequency: 'monthly', end_date: '2030-05-31' });
+  assert.deepEqual(r.skipped.map((s: { date: string }) => s.date), ['2030-03-31']);
+  assert.deepEqual(await days(), ['2030-01-31', '2030-02-28', '2030-04-30', '2030-05-31']);
+});
+
+test('without an end date, visits are booked for one year', async () => {
+  const r = await repeat({ appointment_time: null, frequency: 'weekly', frequency_every: 2 });
+  assert.equal(r.visits + r.skipped.length, 27);
+  assert.ok((await days()).at(-1)! <= '2031-01-07');
+});
+
+test('a first visit that is refused books nothing', async () => {
+  await book('09:00', 'p2');
+  await assert.rejects(repeat({ frequency: 'weekly' }), { httpStatus: 409 });
+  assert.equal((await days()).length, 1);
+});
+
+test('wrong or endless repeats are refused', async () => {
+  await assert.rejects(repeat({ frequency: 'daily' }), { httpStatus: 400 });
+  await assert.rejects(repeat({ frequency: 'weekly', frequency_every: -1 }), { httpStatus: 400 });
+  await assert.rejects(repeat({ frequency: 'weekly', end_date: '2030-01-07' }), { httpStatus: 400 });
+  await assert.rejects(repeat({ frequency: 'weekly', end_date: '2040-01-07' }), { httpStatus: 400 });
+  assert.deepEqual(await days(), []);
+});
+
+test('cancelling later visits keeps earlier ones and other appointments', async () => {
+  await repeat({ frequency: 'weekly', end_date: '2030-02-04' }); // 7, 21, 28 January and 4 February
+  await book('09:30', 'p2', '2030-01-28');
+  const { rows: [second] } = await db.pool.query("SELECT id FROM appointments WHERE appointment_date = '2030-01-21'");
+  assert.equal(await appointments.cancelFollowing(second.id, STAFF), 3);
+  assert.deepEqual(await days(), ['2030-01-07', '2030-01-28']);
+  assert.deepEqual(await log(second.id), ['none>confirmed by staff-001', 'confirmed>cancelled by staff-001']);
+});
+
 test('an older database gets the doctor of its existing appointments', async () => {
   const a = await book('09:00');
-  await db.pool.query(`ALTER TABLE appointments DROP COLUMN doctor_id, DROP COLUMN confirmed_at, DROP COLUMN attended_at, DROP COLUMN no_show_at, DROP COLUMN cancelled_by`);
+  await db.pool.query(`ALTER TABLE appointments DROP COLUMN doctor_id, DROP COLUMN series_id, DROP COLUMN confirmed_at, DROP COLUMN attended_at, DROP COLUMN no_show_at, DROP COLUMN cancelled_by`);
   await prepareAppointments(db.pool);
   await prepareAppointments(db.pool);
   const { rows } = await db.pool.query('SELECT doctor_id FROM appointments WHERE id = $1', [a.id]);

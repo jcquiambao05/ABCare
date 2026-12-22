@@ -10,6 +10,13 @@ export const clinicToday = (now: Date = new Date()): string =>
 export const addDays = (day: string, days: number): string =>
   new Date(Date.parse(day) + days * 86400000).toISOString().slice(0, 10);
 
+/** January 31 plus one month is the last day of February */
+export const addMonths = (day: string, months: number): string => {
+  const [y, m, d] = day.split('-').map(Number);
+  const lastOfMonth = new Date(Date.UTC(y, m + months, 0));
+  return addDays(lastOfMonth.toISOString().slice(0, 10), Math.min(d, lastOfMonth.getUTCDate()) - lastOfMonth.getUTCDate());
+};
+
 /** 0 = Sunday, 6 = Saturday */
 export const weekday = (day: string): number => new Date(day).getUTCDay();
 

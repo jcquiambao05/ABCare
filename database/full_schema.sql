@@ -216,6 +216,7 @@ CREATE TABLE IF NOT EXISTS appointments (
   patient_id       TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
   created_by       TEXT NOT NULL,
   doctor_id        TEXT REFERENCES admin_users(id) ON DELETE SET NULL,
+  series_id        TEXT, -- shared by the visits of one repeating appointment
   title            TEXT NOT NULL DEFAULT 'Follow-up Consultation',
   notes            TEXT,
   appointment_date DATE NOT NULL,
@@ -241,6 +242,7 @@ CREATE INDEX IF NOT EXISTS idx_appt_patient_id ON appointments(patient_id);
 CREATE INDEX IF NOT EXISTS idx_appt_date       ON appointments(appointment_date);
 CREATE INDEX IF NOT EXISTS idx_appt_status     ON appointments(status);
 CREATE INDEX IF NOT EXISTS idx_appt_doctor_date ON appointments(doctor_id, appointment_date);
+CREATE INDEX IF NOT EXISTS idx_appt_series     ON appointments(series_id) WHERE series_id IS NOT NULL;
 
 -- ============================================================
 -- 11. DEFAULT ACCOUNTS

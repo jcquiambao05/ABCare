@@ -5,8 +5,9 @@
  * slot is always refused and every status change is always logged.
  * Refused requests throw AppointmentError with the HTTP status to answer with.
  */
+import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { weekday } from './clinicDate.js';
+import { addDays, addMonths, weekday } from './clinicDate.js';
 
 export type AppointmentStatus = 'pending' | 'confirmed' | 'attended' | 'no_show' | 'cancelled';
 
@@ -31,6 +32,9 @@ export interface BookingInput extends AppointmentInput {
 export interface Slot { time: string; available: boolean; appointment_count: number }
 export interface DaySlots { blocked: boolean; no_schedule?: boolean; slots: Slot[] }
 
+/** A later visit that was not booked, and why */
+export interface SkippedVisit { date: string; reason: string }
+
 export class AppointmentError extends Error {
   constructor(readonly httpStatus: number, message: string) {
     super(message);
@@ -45,18 +49,41 @@ const holdsSlot = (status: AppointmentStatus) => status !== 'cancelled' && statu
 const toMinutes = (time: string) => { const [h, m] = time.split(':').map(Number); return h * 60 + m; };
 const toTime = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
-/** Upgrades databases created before appointments had a doctor. Safe to run at every start. */
+const MAX_VISITS = 104; // two years of weekly visits
+
+/** The days after `start` on which the appointment repeats: until `end`, or for one year. */
+function laterDays(start: string, frequency: string, every: number, end: string | null): string[] {
+  if (frequency === 'once') return [];
+  const step: Record<string, (n: number) => string> = {
+    weekly: n => addDays(start, 7 * n),
+    monthly: n => addMonths(start, n), // always from the first day, so the 31st comes back after February
+    yearly: n => addMonths(start, 12 * n),
+  };
+  if (!step[frequency] || !Number.isInteger(every) || every < 1) throw new AppointmentError(400, 'Invalid repeat settings.');
+  if (end && end <= start) throw new AppointmentError(400, 'The end date must be after the appointment.');
+  const last = end ?? addMonths(start, 12);
+  const days: string[] = [];
+  for (let n = every, day = step[frequency](n); day <= last; n += every, day = step[frequency](n)) {
+    days.push(day);
+    if (days.length >= MAX_VISITS) throw new AppointmentError(400, `This repeats more than ${MAX_VISITS} times. Choose an earlier end date.`);
+  }
+  return days;
+}
+
+/** Upgrades databases created before appointments had a doctor or a series. Safe to run at every start. */
 export async function prepareAppointments(db: Db): Promise<void> {
   const { rows } = await db.query("SELECT to_regclass('appointments') AS t");
   if (!rows[0].t) return;
   await db.query(`
     ALTER TABLE appointments
       ADD COLUMN IF NOT EXISTS doctor_id    TEXT REFERENCES admin_users(id) ON DELETE SET NULL,
+      ADD COLUMN IF NOT EXISTS series_id    TEXT,
       ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMP,
       ADD COLUMN IF NOT EXISTS attended_at  TIMESTAMP,
       ADD COLUMN IF NOT EXISTS no_show_at   TIMESTAMP,
       ADD COLUMN IF NOT EXISTS cancelled_by TEXT;
     CREATE INDEX IF NOT EXISTS idx_appt_doctor_date ON appointments(doctor_id, appointment_date);
+    CREATE INDEX IF NOT EXISTS idx_appt_series ON appointments(series_id) WHERE series_id IS NOT NULL;
   `);
   // The doctor who booked it, or the clinic's only doctor. Otherwise it stays unknown.
   await db.query(`
@@ -162,19 +189,54 @@ export function createAppointments(pool: Pool) {
   return {
     freeSlots: (doctorId: string, date: string) => daySlots(pool, doctorId, date),
 
-    /** Books as confirmed. Patients do not need to confirm. */
+    /**
+     * Books as confirmed. Patients do not need to confirm.
+     * A repeating appointment books each later visit too. Later visits that fall on a
+     * Sunday, a blocked day or a full slot are skipped and returned.
+     */
     book: (input: BookingInput, actor: Actor) => transaction(async db => {
       if (!input.patient_id || !input.appointment_date) throw new AppointmentError(400, 'patient_id and appointment_date are required');
+      const frequency = input.frequency || 'once';
+      const every = Number(input.frequency_every || 1);
+      const time = input.appointment_time || null;
+      const later = laterDays(input.appointment_date, frequency, every, input.end_date || null);
       const doctorId = await resolveDoctor(db, input.doctor_id, actor.id);
-      if (doctorId) await claimSlot(db, doctorId, input.appointment_date, input.appointment_time || null);
-      const { rows: [appointment] } = await db.query(
-        `INSERT INTO appointments (patient_id, created_by, doctor_id, title, notes, appointment_date, appointment_time, frequency, frequency_every, end_date, status, booking_type)
-         VALUES ($1,$2,$3,$4,$5,$6::date,$7,$8,$9,$10::date,'confirmed',$11) RETURNING *`,
-        [input.patient_id, actor.id, doctorId, input.title || 'Follow-up Consultation', input.notes || null, input.appointment_date,
-          input.appointment_time || null, input.frequency || 'once', input.frequency_every || 1, input.end_date || null, input.booking_type || 'standard']
-      );
-      await logStatus(db, appointment.id, 'none', 'confirmed', actor);
-      return appointment;
+      const seriesId = later.length ? randomUUID() : null;
+
+      const bookDay = async (date: string) => {
+        if (doctorId) await claimSlot(db, doctorId, date, time);
+        const { rows: [appointment] } = await db.query(
+          `INSERT INTO appointments (patient_id, created_by, doctor_id, title, notes, appointment_date, appointment_time, frequency, frequency_every, end_date, status, booking_type, series_id)
+           VALUES ($1,$2,$3,$4,$5,$6::date,$7,$8,$9,$10::date,'confirmed',$11,$12) RETURNING *`,
+          [input.patient_id, actor.id, doctorId, input.title || 'Follow-up Consultation', input.notes || null, date,
+            time, frequency, every, input.end_date || null, input.booking_type || 'standard', seriesId]
+        );
+        await logStatus(db, appointment.id, 'none', 'confirmed', actor);
+        return appointment;
+      };
+
+      const first = await bookDay(input.appointment_date);
+      const skipped: SkippedVisit[] = [];
+      for (const date of later) {
+        if (weekday(date) === 0) { skipped.push({ date, reason: 'The clinic is closed on Sundays.' }); continue; }
+        try { await bookDay(date); }
+        catch (err) {
+          if (!(err instanceof AppointmentError)) throw err;
+          skipped.push({ date, reason: err.message });
+        }
+      }
+      return { ...first, visits: 1 + later.length - skipped.length, skipped };
+    }),
+
+    /** Cancels this visit and the later ones of its series that are still open. Returns how many. */
+    cancelFollowing: (id: string, actor: Actor) => transaction(async db => {
+      const { rows } = await db.query(
+        `SELECT a.id, a.status FROM appointments a JOIN appointments this ON this.id = $1
+         WHERE (a.id = this.id OR (a.series_id = this.series_id AND a.appointment_date > this.appointment_date))
+           AND a.status IN ('pending', 'confirmed')
+         ORDER BY a.appointment_date FOR UPDATE OF a`, [id]);
+      for (const a of rows) await applyStatus(db, a.id, a.status, 'cancelled', actor);
+      return rows.length;
     }),
 
     edit: (id: string, input: AppointmentInput & { status?: AppointmentStatus }, actor: Actor) => transaction(async db => {
