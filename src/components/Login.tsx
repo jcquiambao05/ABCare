@@ -252,10 +252,6 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
           <>
             <AuthHeading title="Sign in to your clinic">For doctors and staff of ABCare Clinic.</AuthHeading>
             {error && <Notice tone="danger">{error}</Notice>}
-            <Button size="lg" onClick={handleGoogleLogin}><GoogleLogo />Continue with Google</Button>
-            <div className="flex items-center gap-3 text-12 text-text-muted before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
-              or with email
-            </div>
             <form onSubmit={handleLogin} className="flex flex-col gap-5">
               <Input label="Work email" size="lg" type="text" inputMode="email" autoComplete="username" required
                 value={email} onChange={e => setEmail(e.target.value)} />
@@ -266,6 +262,10 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
                 {isLoading ? <><Spinner />Signing in…</> : 'Sign in'}
               </Button>
             </form>
+            <div className="flex items-center gap-3 text-12 text-text-muted before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+              or
+            </div>
+            <Button size="lg" onClick={handleGoogleLogin}><GoogleLogo />Continue with Google</Button>
             <SignupLink onClick={onShowSignup} />
           </>
         )}
