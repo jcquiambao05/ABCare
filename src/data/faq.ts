@@ -18,7 +18,7 @@ export const FAQ_DATA: FaqCategory[] = [
     items: [
       {
         q: 'How do I add a patient to today\'s queue?',
-        a: 'Open the Queue page. In “Add to queue”, search the name of the patient and click Add. The patient appears in the queue at once. Only staff can add patients to the queue.',
+        a: 'Open the Queue page. For a booked patient, click Arrived beside the name under Today\'s appointments. For a walk-in patient, search the name or phone number under Walk-in patient and click Add. Only staff can add patients here.',
       },
       {
         q: 'How do I add a new patient who isn\'t in the system yet?',
@@ -31,6 +31,10 @@ export const FAQ_DATA: FaqCategory[] = [
       {
         q: 'Can I change the order of patients in the queue?',
         a: 'Yes, if you are staff. Drag a row to its new place, or open the menu of the row and choose Move up or Move down. The new order is saved at once.',
+      },
+      {
+        q: 'I added the wrong patient to the queue. What do I do?',
+        a: 'Open the menu of the row and choose Remove from queue. If the doctor already called the patient, choose Back to waiting first.',
       },
       {
         q: 'What is "Archive day"?',
@@ -47,11 +51,11 @@ export const FAQ_DATA: FaqCategory[] = [
       },
       {
         q: 'What happens to missed appointments?',
-        a: 'The system checks every 30 minutes. An appointment that is more than 30 minutes past its time and was not marked as attended becomes a No-show.',
+        a: 'The system checks every 30 minutes. An appointment that is more than 30 minutes past its time and was not marked as attended becomes a No-show. This does not happen while the patient is in the queue. If the patient comes late on the same day, you can still click Arrived.',
       },
       {
         q: 'How do I mark a patient as attended?',
-        a: 'On the Appointments page, select the day. Find the appointment in the panel on the right and click Mark attended. The button shows only for confirmed appointments of today or earlier.',
+        a: 'Click Arrived beside the name, on the Queue page or the Appointments page. The patient is also added to the queue. For an earlier day, open the day on the Appointments page and click Mark attended.',
       },
       {
         q: 'Can appointments repeat automatically?',
@@ -97,7 +101,7 @@ export const FAQ_DATA: FaqCategory[] = [
       },
       {
         q: 'What does "Reviewed" mean?',
-        a: 'The consultation was marked as checked, and the date is saved with it. Consultations that are not marked yet show as pending.',
+        a: 'The consultation was marked as checked by the doctor or staff, and the date is saved with it. Consultations that are not marked yet show as pending.',
       },
       {
         q: 'What are doctor notes?',
@@ -105,7 +109,7 @@ export const FAQ_DATA: FaqCategory[] = [
       },
       {
         q: 'What vitals can I record?',
-        a: 'Blood Pressure (systolic/diastolic), Heart Rate (bpm), Temperature (°C), SpO2 (%), Respiratory Rate, Weight (kg), and Height (cm).',
+        a: 'Blood Pressure (systolic/diastolic), Heart Rate (bpm), Temperature (°C), SpO2 (%), Weight (kg), and Height (cm).',
       },
     ],
   },

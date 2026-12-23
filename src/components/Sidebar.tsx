@@ -102,8 +102,9 @@ export default function Sidebar({ activeTab, setActiveTab, onLogout, role, displ
             );
           })}
         </div>
-        <div className="grid grid-cols-2 border-t border-border-subtle px-4">
+        <div className="flex border-t border-border-subtle px-4 *:flex-1">
           {[
+            ...(role === 'superadmin' && onOpenAdmin ? [{ label: 'Admin panel', icon: Shield, onClick: onOpenAdmin }] : []),
             { label: 'Settings', icon: Settings, onClick: onOpenSettings },
             { label: 'Sign out', icon: LogOut, onClick: onLogout },
           ].map(a => (

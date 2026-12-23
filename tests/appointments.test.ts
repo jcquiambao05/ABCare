@@ -123,6 +123,17 @@ test('missed appointments are logged with their real old status', async () => {
   assert.deepEqual(await appointments.markNoShows(), []);
 });
 
+test('a patient who is in the queue is not marked as missed', async () => {
+  const add = async (patient: string) => (await db.pool.query(
+    `INSERT INTO appointments (patient_id, created_by, title, appointment_date, appointment_time, status)
+     VALUES ($1, 'staff-001', 'Visit', CURRENT_DATE - 1, '09:00', 'confirmed'), ($1, 'staff-001', 'Visit', CURRENT_DATE, '00:00', 'confirmed') RETURNING id`, [patient])).rows.map(r => r.id);
+  const [yesterday] = await add('p1');
+  await db.pool.query("INSERT INTO queue (patient_id, position) VALUES ('p1', 1)");
+  // The missed visit of yesterday still counts. Only the visit of today is kept.
+  assert.deepEqual((await appointments.markNoShows()).map(m => m.id), [yesterday]);
+  await db.pool.query('DELETE FROM queue');
+});
+
 const repeat = (extra: object) => appointments.book({ patient_id: 'p1', appointment_date: DAY, appointment_time: '09:00', ...extra }, STAFF);
 const days = async () => (await db.pool.query("SELECT appointment_date::text AS d FROM appointments WHERE status = 'confirmed' ORDER BY 1")).rows.map(r => r.d);
 

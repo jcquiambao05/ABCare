@@ -36,7 +36,8 @@ export default function ToastContainer() {
   const { toasts, remove } = useToastStore();
   if (toasts.length === 0) return null;
   return (
-    <div className="fixed top-4 right-4 z-[9999] flex flex-col gap-2 pointer-events-none">
+    // In the middle, so a message never covers the Close button of a record or a dialog
+    <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[9999] flex flex-col gap-2 pointer-events-none">
       {toasts.map(t => (
         <div key={t.id} className="pointer-events-auto">
           <ToastItem toast={t} onRemove={remove} />

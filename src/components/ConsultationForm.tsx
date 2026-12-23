@@ -25,7 +25,7 @@ const VITAL_FIELDS: { key: keyof Vitals; label: string; unit: string; help: stri
   { key: 'height_cm', label: 'Height', unit: 'cm', help: TOOLTIPS.height, step: '0.1' },
 ];
 
-/** New consultation without a record, or an edit of the one given. The server takes vitals only on an edit. */
+/** New consultation without a record, or an edit of the one given. */
 export default function ConsultationForm({ record, saving, error, onSave, onCancel }: {
   record?: SavedConsultation;
   saving: boolean;
@@ -50,21 +50,17 @@ export default function ConsultationForm({ record, saving, error, onSave, onCanc
     <form className="fade-in flex flex-col gap-4 rounded-card border border-accent p-4" onSubmit={e => { e.preventDefault(); save(); }}>
       <h3 className="text-15 font-semibold">{record ? `Edit consultation, ${formatDate(record.date)}` : 'New consultation'}</h3>
       {error && <Notice tone="danger">{error}</Notice>}
-      {record ? (
-        <fieldset>
-          <legend className="mb-2 text-13 font-semibold">Vitals</legend>
-          <div className="grid grid-cols-2 gap-3 @md:grid-cols-3 @2xl:grid-cols-4">
-            {VITAL_FIELDS.map(({ key, label, unit, help, step = '1' }) => (
-              <Input key={key} type="number" min="0" step={step} label={label} labelAside={<Tooltip text={help} />} value={vitals[key]}
-                onChange={e => setVitals(v => ({ ...v, [key]: e.target.value }))} inputClassName="pr-12"
-                trailing={<span className="pr-2 text-12 text-text-muted">{unit}</span>} />
-            ))}
-          </div>
-        </fieldset>
-      ) : (
-        <Input type="date" label="Date" value={date} onChange={e => setDate(e.target.value)} required
-          hint="Add the vitals after saving, with Edit." className="max-w-[240px]" />
-      )}
+      {!record && <Input type="date" label="Date" value={date} onChange={e => setDate(e.target.value)} required className="max-w-[240px]" />}
+      <fieldset>
+        <legend className="mb-2 text-13 font-semibold">Vitals <span className="font-normal text-text-muted">(optional)</span></legend>
+        <div className="grid grid-cols-2 gap-3 @md:grid-cols-3 @2xl:grid-cols-4">
+          {VITAL_FIELDS.map(({ key, label, unit, help, step = '1' }) => (
+            <Input key={key} type="number" min="0" step={step} label={label} labelAside={<Tooltip text={help} />} value={vitals[key]}
+              onChange={e => setVitals(v => ({ ...v, [key]: e.target.value }))} inputClassName="pr-12"
+              trailing={<span className="pr-2 text-12 text-text-muted">{unit}</span>} />
+          ))}
+        </div>
+      </fieldset>
       <div className="grid gap-4 @2xl:grid-cols-2">
         <Textarea label="Subjective and clinical findings" rows={4} value={findings} onChange={e => setFindings(e.target.value)} data-autofocus autoFocus />
         <Textarea label="Assessment and plan" rows={4} value={plan} onChange={e => setPlan(e.target.value)} />

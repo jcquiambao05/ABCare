@@ -13,12 +13,15 @@ type Tab = 'general' | 'history' | 'consent';
 const EMPTY_FORM = { full_name: '', age: '', gender: '', date_of_birth: '', civil_status: '', address: '', contact_number: '', occupation: '', referred_by: '' };
 const digits = (value: string | null | undefined) => (value ?? '').replace(/\D/g, '');
 
-export default function AddPatientModal({ onClose, onSaved }: {
+export default function AddPatientModal({ onClose, onSaved, onOpenExisting, initialName = '' }: {
   onClose: () => void;
   onSaved: (patient: Patient) => Promise<void> | void;
+  /** Opens the record that already exists, in place of this form */
+  onOpenExisting: (patient: Patient) => void;
+  initialName?: string;
 }) {
   const [tab, setTab] = useState<Tab>('general');
-  const [form, setForm] = useState(EMPTY_FORM);
+  const [form, setForm] = useState({ ...EMPTY_FORM, full_name: initialName });
   const [history, setHistory] = useState(() => historyForm());
   const [photo, setPhoto] = useState<{ file: File; preview: string } | null>(null);
   const [medicationPhoto, setMedicationPhoto] = useState<File | null>(null);
@@ -84,7 +87,7 @@ export default function AddPatientModal({ onClose, onSaved }: {
       <div className="@container flex flex-col gap-4">
         {error && <Notice tone="danger">{error}</Notice>}
         {duplicate && (
-          <Notice tone="warning" action={<Button size="sm" disabled={saving} onClick={() => save(true)}>Save anyway</Button>}>
+          <Notice tone="warning" action={<span className="flex flex-wrap gap-2"><Button size="sm" disabled={saving} onClick={() => { onClose(); onOpenExisting(duplicate); }}>Open existing record</Button><Button size="sm" disabled={saving} onClick={() => save(true)}>Save anyway</Button></span>}>
             <strong className="font-semibold">Possible duplicate.</strong> {duplicate.full_name}
             {duplicate.contact_number && ` (${formatPhone(duplicate.contact_number)})`} already has a record. Check that this is a different person.
           </Notice>

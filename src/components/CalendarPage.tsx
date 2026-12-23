@@ -140,6 +140,11 @@ export default function CalendarPage({ role }: { role: string | null }) {
     toast.success('Appointment marked as attended.');
     await load();
   });
+  const arrive = (a: Appointment) => act(async () => {
+    const { queued } = await api(`/api/appointments/${a.id}/arrive`, { method: 'POST', body: '{}' });
+    toast.success(`${formatName(a.patient_name)} ${queued ? 'was added to the queue.' : 'is already in the queue.'}`);
+    await load();
+  });
   const cancel = (a: Appointment, following: boolean) => act(async () => {
     const { cancelled } = await api(`/api/appointments/${a.id}${following ? '?following=true' : ''}`, { method: 'DELETE' });
     toast.success(following ? `${plural(cancelled, 'appointment')} cancelled.` : 'Appointment cancelled.');
@@ -263,8 +268,11 @@ export default function CalendarPage({ role }: { role: string | null }) {
                               {[repeats(a), a.sms_sent && 'SMS sent'].filter(Boolean).join(' · ')}
                             </p>
                             {a.notes && <p className="mt-1.5 text-13 text-text-3">{a.notes}</p>}
-                            {a.status === 'confirmed' && a.appointment_date <= today && (
-                              <Button size="sm" className="mt-2" disabled={busy} onClick={() => attend(a)}><CheckCircle2 /> Mark attended</Button>
+                            {['confirmed', 'pending', 'no_show'].includes(a.status) && a.appointment_date <= today && (
+                              // The queue is only for today, and the Super Admin does not manage it
+                              a.appointment_date === today && role !== 'superadmin'
+                                ? <Button size="sm" className="mt-2" disabled={busy} onClick={() => arrive(a)}><CheckCircle2 /> Arrived</Button>
+                                : <Button size="sm" className="mt-2" disabled={busy} onClick={() => attend(a)}><CheckCircle2 /> Mark attended</Button>
                             )}
                           </div>
                           <KebabMenu size="sm" label={`Actions for ${a.patient_name}`} items={menu} />

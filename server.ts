@@ -563,13 +563,13 @@ async function startServer() {
   });
 
   app.post("/api/consultation-records", authenticateToken, requireRole('staff'), async (req, res) => {
-    const { patient_id, date, subjective_clinical_findings, assessment_plan, reviewer_notes } = req.body;
+    const { patient_id, date, subjective_clinical_findings, assessment_plan, reviewer_notes, vitals } = req.body;
     if (!patient_id) return res.status(400).json({ error: 'patient_id is required' });
     try {
       const r = await pool.query(`
-        INSERT INTO consultation_records (patient_id, date, subjective_clinical_findings, assessment_plan, reviewer_notes)
-        VALUES ($1,$2,$3,$4,$5) RETURNING *
-      `, [patient_id, date||clinicToday(), subjective_clinical_findings||null, assessment_plan||null, reviewer_notes||null]);
+        INSERT INTO consultation_records (patient_id, date, subjective_clinical_findings, assessment_plan, reviewer_notes, vitals)
+        VALUES ($1,$2,$3,$4,$5,$6::jsonb) RETURNING *
+      `, [patient_id, date||clinicToday(), subjective_clinical_findings||null, assessment_plan||null, reviewer_notes||null, JSON.stringify(vitals || {})]);
       res.json(r.rows[0]);
     } catch (err) { res.status(500).json({ error: (err as Error).message }); }
   });
@@ -598,7 +598,7 @@ async function startServer() {
   });
 
   // Mark — atomically sets reviewed=true and marked_at=NOW()
-  app.put("/api/consultation-records/:id/mark", authenticateToken, requireRole('staff'), async (req, res) => {
+  app.put("/api/consultation-records/:id/mark", authenticateToken, requireRole('staff','admin'), async (req, res) => {
     try {
       await pool.query(`
         UPDATE consultation_records
@@ -741,33 +741,26 @@ async function startServer() {
     } catch (err) { res.status(500).json({ error: (err as Error).message }); }
   });
 
+  const patientName = async (id: string) =>
+    (await pool.query('SELECT full_name FROM patients WHERE id = $1', [id])).rows[0]?.full_name || id;
+
   app.post("/api/queue", authenticateToken, requireRole('staff','admin'), async (req, res) => {
     const { patient_id } = req.body;
     if (!patient_id) return res.status(400).json({ error: 'patient_id is required' });
-    const client = await pool.connect();
     try {
-      await client.query('BEGIN');
-      // Lock today's queue rows to prevent concurrent position conflicts
-      await client.query(
-        `SELECT id FROM queue WHERE queued_date = CURRENT_DATE AND archived = false FOR UPDATE`
-      );
-      const posRes = await client.query(
-        `SELECT COALESCE(MAX(position), 0) + 1 AS next_pos FROM queue WHERE queued_date = CURRENT_DATE AND archived = false`
-      );
-      const r = await client.query(
-        `INSERT INTO queue (patient_id, position) VALUES ($1, $2) RETURNING *`,
-        [patient_id, posRes.rows[0].next_pos]
-      );
-      await client.query('COMMIT');
-      const pRes = await pool.query('SELECT full_name FROM patients WHERE id=$1', [patient_id]);
-      await logAudit(req, 'QUEUE_ADD', 'queue', r.rows[0].id, `Added patient "${pRes.rows[0]?.full_name || patient_id}" to queue`);
-      res.json(r.rows[0]);
-    } catch (err) {
-      await client.query('ROLLBACK');
-      res.status(500).json({ error: (err as Error).message });
-    } finally {
-      client.release();
-    }
+      const entry = await appointments.addToQueue(patient_id, actorOf(req));
+      await logAudit(req, 'QUEUE_ADD', 'queue', entry.id, `Added patient "${await patientName(patient_id)}" to queue`);
+      res.json(entry);
+    } catch (err) { sendError(res, err); }
+  });
+
+  // For a patient added by mistake
+  app.delete("/api/queue/:id", authenticateToken, requireRole('staff','admin'), async (req, res) => {
+    try {
+      const patientId = await appointments.removeFromQueue(req.params.id, actorOf(req));
+      await logAudit(req, 'QUEUE_REMOVE', 'queue', req.params.id, `Removed patient "${await patientName(patientId)}" from queue`);
+      res.json({ success: true });
+    } catch (err) { sendError(res, err); }
   });
 
   app.patch("/api/queue/reorder", authenticateToken, requireRole('staff'), async (req, res) => {
@@ -970,6 +963,7 @@ async function startServer() {
 
   // SMS reminder — MUST be before /:id routes to avoid Express matching 'send-reminders' as an id
   app.post("/api/appointments/send-reminders", authenticateToken, requireRole('admin','superadmin'), async (req, res) => {
+    if (!process.env.SMS_API_URL || !process.env.SMS_API_KEY) return res.status(400).json({ error: 'SMS is not set up. No reminders were sent.' });
     try {
       const targetDate = addDays(clinicToday(), 2);
 
@@ -1002,10 +996,6 @@ async function startServer() {
               sent++;
             } else { failed++; }
           } catch { failed++; }
-        } else {
-          console.log(`[SMS REMINDER] Would send to ${appt.patient_phone}: ${message}`);
-          await pool.query('UPDATE appointments SET sms_sent=true, sms_sent_at=NOW() WHERE id=$1', [appt.id]);
-          sent++;
         }
       }
       res.json({ success: true, sent, failed, targetDate });
@@ -1029,10 +1019,21 @@ async function startServer() {
     } catch (err) { sendError(res, err); }
   });
 
-  // Mark appointment as attended (confirmed → attended)
+  // The patient of today's appointment is here: attended, and added to the queue
+  app.post("/api/appointments/:id/arrive", authenticateToken, requireRole('staff','admin'), async (req, res) => {
+    try {
+      const { patient_id, entry } = await appointments.arrive(req.params.id, actorOf(req));
+      const name = await patientName(patient_id);
+      await logAudit(req, 'APPOINTMENT_ATTENDED', 'appointment', req.params.id, `Marked ${name} as attended`);
+      if (entry) await logAudit(req, 'QUEUE_ADD', 'queue', entry.id, `Added patient "${name}" to queue`);
+      res.json({ success: true, queued: !!entry });
+    } catch (err) { sendError(res, err); }
+  });
+
+  // Mark appointment as attended without the queue, also to correct one marked as missed
   app.patch("/api/appointments/:id/attend", authenticateToken, requireRole('staff','admin','superadmin'), async (req, res) => {
     try {
-      await appointments.changeStatus(req.params.id, ['confirmed'], 'attended', actorOf(req));
+      await appointments.changeStatus(req.params.id, ['pending', 'confirmed', 'no_show'], 'attended', actorOf(req));
       const { rows } = await pool.query(
         'SELECT p.full_name FROM appointments a JOIN patients p ON p.id = a.patient_id WHERE a.id = $1', [req.params.id]);
       await logAudit(req, 'APPOINTMENT_ATTENDED', 'appointment', req.params.id, `Marked ${rows[0]?.full_name || 'Unknown patient'} as attended`);
@@ -1207,7 +1208,7 @@ async function startServer() {
       const relevantActions = [
         'CREATE', 'UPDATE', 'ARCHIVE', 'RESTORE', 'PERMANENT_DELETE',
         'MARK_REVIEWED', 'DELETE',
-        'QUEUE_ADD', 'QUEUE_RESET', 'QUEUE_ARCHIVE',
+        'QUEUE_ADD', 'QUEUE_REMOVE', 'QUEUE_RESET', 'QUEUE_ARCHIVE',
         'LOGIN', 'LOGOUT',
         'APPOINTMENT_CONFIRMED', 'APPOINTMENT_ATTENDED', 'APPOINTMENT_CANCELLED', 'APPOINTMENT_NO_SHOW',
         'PROCEDURE_ADDED', 'CONSENT_SIGNED',

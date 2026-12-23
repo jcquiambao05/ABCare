@@ -1,26 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Search } from 'lucide-react';
-import { cabinetOf, calcAge, compareNames, formatPhone } from '../lib/format';
+import { cabinetOf, calcAge, formatPhone } from '../lib/format';
+import { searchPatients } from '../lib/search';
 import type { Patient } from '../types/index';
 import { Avatar, Modal } from './ui';
 
 const MAX_RESULTS = 20;
-
-const plain = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-
-/** Finds a patient by name in any word order, or by phone number */
-function searchPatients(patients: Patient[], query: string): Patient[] {
-  const words = plain(query).split(/[\s,]+/).filter(Boolean);
-  if (!words.length) return [];
-  const digits = /^[\d\s()+-]+$/.test(query) ? query.replace(/\D/g, '') : '';
-  return patients
-    .filter(p => {
-      const name = plain(p.full_name);
-      return words.every(w => name.includes(w))
-        || (digits.length >= 3 && (p.contact_number ?? '').replace(/\D/g, '').includes(digits));
-    })
-    .sort((a, b) => compareNames(a.full_name, b.full_name));
-}
 
 export default function PatientSearch({ patients, onSelect, onClose }: {
   patients: Patient[];
@@ -30,7 +15,7 @@ export default function PatientSearch({ patients, onSelect, onClose }: {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
-  const matches = useMemo(() => searchPatients(patients, query), [patients, query]);
+  const matches = useMemo(() => (query.trim() ? searchPatients(patients, query) : []), [patients, query]);
   const results = matches.slice(0, MAX_RESULTS);
   const activeId = results[active] ? `patient-result-${results[active].id}` : undefined;
 

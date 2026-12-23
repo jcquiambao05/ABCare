@@ -3,6 +3,7 @@ import { Search } from 'lucide-react';
 import { api } from '../lib/api';
 import { formatDate, formatTime, localDay, plural } from '../lib/format';
 import { isSunday, type ScheduleBlock } from '../lib/schedule';
+import { searchPatients } from '../lib/search';
 import ConfirmLink from './ConfirmLink';
 import { Button, DatePicker, Input, Label, Modal, Notice, Select, Spinner, Tabs, Textarea } from './ui';
 
@@ -104,7 +105,7 @@ export default function AppointmentModal({ patientId, patientName, defaultDate, 
     return block ? `blocked${block.reason ? `: ${block.reason}` : ''}` : null;
   };
   const closed = closedReason(form.date);
-  const matches = patients.filter(p => p.full_name.toLowerCase().includes(search.toLowerCase())).slice(0, 8);
+  const matches = searchPatients(patients, search).slice(0, 8);
 
   const save = async () => {
     const found: Record<string, string> = {};

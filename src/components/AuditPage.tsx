@@ -19,6 +19,7 @@ const ACTIONS: Record<string, { label: string; tone: StatusTone }> = {
   DELETE: { label: 'Deleted', tone: 'danger' },
   MARK_REVIEWED: { label: 'Reviewed', tone: 'success' },
   QUEUE_ADD: { label: 'Added to queue', tone: 'info' },
+  QUEUE_REMOVE: { label: 'Removed from queue', tone: 'warning' },
   QUEUE_RESET: { label: 'Queue reset', tone: 'warning' },
   QUEUE_ARCHIVE: { label: 'Day archived', tone: 'neutral' },
   APPOINTMENT_CONFIRMED: { label: 'Appointment confirmed', tone: 'success' },

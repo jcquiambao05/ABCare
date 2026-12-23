@@ -257,7 +257,7 @@ export default function App() {
         </main>
 
         {isAddingPatient && (
-          <LazyBoundary><AddPatientModal onClose={() => setIsAddingPatient(false)} onSaved={fetchPatients} /></LazyBoundary>
+          <LazyBoundary><AddPatientModal onClose={() => setIsAddingPatient(false)} onSaved={fetchPatients} onOpenExisting={p => openPatient(p.id)} /></LazyBoundary>
         )}
 
         {showSearch && (

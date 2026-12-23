@@ -24,13 +24,15 @@ export function useToastStore() {
   const add = useCallback((type: ToastType, message: string) => {
     const id = Math.random().toString(36).slice(2);
     setToasts(prev => {
+      // The same error again stays one message
+      if (type === 'error' && prev.some(t => t.type === 'error' && t.message === message)) return prev;
       // max 3 visible at once — drop oldest
       const next = prev.length >= 3 ? prev.slice(1) : prev;
       return [...next, { id, type, message }];
     });
     setTimeout(() => {
       setToasts(prev => prev.filter(t => t.id !== id));
-    }, 4000);
+    }, type === 'error' ? 10_000 : 4000); // more time to read an error
   }, []);
 
   // Wire the global singleton to this store instance

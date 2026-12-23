@@ -129,8 +129,10 @@ export default function DashboardPage({ role, displayName, queue, onQueueChanged
   const callNext = async () => {
     setCalling(true);
     try {
-      await api(`/api/queue/${waiting[0].id}/status`, { method: 'PATCH', body: JSON.stringify({ status: 'in_consultation' }) });
+      const { id, patient_id } = waiting[0];
+      await api(`/api/queue/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status: 'in_consultation' }) });
       await onQueueChanged();
+      onOpenPatient(patient_id);
     } catch (err) { toast.error((err as Error).message); }
     finally { setCalling(false); }
   };

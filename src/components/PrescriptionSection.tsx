@@ -113,9 +113,16 @@ export default function PrescriptionSection({ patient, allergy, role }: { patien
     } catch (err) { toast.error(`The prescription was not deleted: ${(err as Error).message}`); }
   };
 
+  const latest = prescriptions?.find(p => p.medication_name); // newest first
+
   return (
     <div className="flex flex-col gap-4">
-      {canEdit && !adding && <Button className="self-start" onClick={() => { setEditing(null); setAdding(true); }}><Plus /> New prescription</Button>}
+      {!adding && (canEdit || latest) && (
+        <div className="flex flex-wrap gap-2">
+          {canEdit && <Button onClick={() => { setEditing(null); setAdding(true); }}><Plus /> New prescription</Button>}
+          {latest && <Button onClick={() => print(latest)}><Printer /> Print prescription{localDay(latest.created_at) !== localDay() && ` of ${formatDate(latest.created_at)}`}</Button>}
+        </div>
+      )}
       {adding && <PrescriptionForm allergy={allergy} onSave={create} onCancel={() => setAdding(false)} />}
       {failed ? <LoadError what="prescriptions" onRetry={load} />
         : !prescriptions ? <RowsSkeleton rows={3} />

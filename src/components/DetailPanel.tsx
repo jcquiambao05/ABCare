@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { AlertTriangle, Archive, CalendarPlus, CheckCircle2, ClipboardList, Maximize2, Minimize2, Plus, Printer, ShieldCheck, ShieldOff, Stethoscope, X } from 'lucide-react';
+import { AlertTriangle, Archive, CalendarPlus, CheckCircle2, ClipboardList, ListPlus, Maximize2, Minimize2, Plus, Printer, ShieldCheck, ShieldOff, Stethoscope, X } from 'lucide-react';
 import { toast } from '../hooks/useToast';
 import { api } from '../lib/api';
 import { ageOf, formatDate, photoUrl } from '../lib/format';
@@ -83,6 +83,14 @@ export default function DetailPanel({ patient, role, onClose, onRefresh, isExpan
     finally { setBusy(false); setDialog(null); }
   };
 
+  const addToQueue = async () => {
+    try {
+      await api('/api/queue', { method: 'POST', body: JSON.stringify({ patient_id: patient.id }) });
+      toast.success(`${patient.full_name} was added to the queue.`);
+      onRefresh();
+    } catch (err) { toast.error((err as Error).message); }
+  };
+
   const archive = async () => {
     setBusy(true);
     try {
@@ -108,6 +116,7 @@ export default function DetailPanel({ patient, role, onClose, onRefresh, isExpan
   };
 
   const menu: MenuItem[] = [
+    ...(isStaff ? [{ label: 'Add to queue', icon: ListPlus, onSelect: () => { addToQueue(); } }] : []),
     { label: 'Print', icon: Printer, disabled: !record, onSelect: () => setDialog('print') },
     ...(role === 'admin' && record?.verified_by_doctor ? [{ label: 'Remove verification', icon: ShieldOff, onSelect: () => setDialog('unverify') }] : []),
     // The server lets staff archive, not the doctor

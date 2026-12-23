@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Archive, ArrowDown, ArrowUp, ChevronDown, FileText, ListOrdered, RotateCcw, Search, UserCheck, UserPlus } from 'lucide-react';
+import { Archive, ArrowDown, ArrowUp, CheckCircle2, ChevronDown, FileText, ListOrdered, RotateCcw, Search, Trash2, Undo2, UserCheck, UserPlus } from 'lucide-react';
 import { toast } from '../hooks/useToast';
 import { api } from '../lib/api';
-import { compareNames, formatName, photoUrl, plural } from '../lib/format';
+import { formatName, formatTime, localDay, photoUrl, plural } from '../lib/format';
 import { QUEUE_STATUS, waitTime } from '../lib/queue';
+import { searchPatients } from '../lib/search';
 import type { Patient, QueueEntry } from '../types/index';
 import AddPatientModal from './AddPatientModal';
 import AppointmentModal from './AppointmentModal';
 import DetailPanel from './DetailPanel';
 import { Avatar, Button, Card, CardHeader, ConfirmDialog, Drawer, EmptyState, IconButton, Input, KebabMenu, LoadError, RowsSkeleton, StatusPill, Textarea, type MenuItem } from './ui';
+
+interface Arrival { id: string; patient_name: string; appointment_time: string | null; status: string }
 
 function Remarks({ entry, onSave }: { entry: QueueEntry; onSave: (remarks: string) => Promise<void> }) {
   return (
@@ -26,12 +29,16 @@ export default function QueuePage({ role, onQueueChanged, onPatientsChanged }: {
 }) {
   const [queue, setQueue] = useState<QueueEntry[] | null>(null);
   const [patients, setPatients] = useState<Patient[]>([]);
+  /** Appointments of today whose patient is not here yet */
+  const [arrivals, setArrivals] = useState<Arrival[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState<string | null>(null);
   const [dragged, setDragged] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState(false);
+  /** The name typed so far, null while the form is closed */
+  const [adding, setAdding] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<QueueEntry | null>(null);
   const [record, setRecord] = useState<{ id: string; full_name: string } | null>(null);
   const [confirming, setConfirming] = useState<'reset' | 'archive' | QueueEntry | null>(null);
   const [followUp, setFollowUp] = useState<{ entry: QueueEntry; booking: boolean } | null>(null);
@@ -44,7 +51,12 @@ export default function QueuePage({ role, onQueueChanged, onPatientsChanged }: {
       setQueue(q);
       setPatients(p);
       setFailed(false);
-    } catch { setFailed(true); }
+    } catch { setFailed(true); return; }
+    if (!isStaff) return;
+    try {
+      const list: Arrival[] = await api(`/api/appointments?date=${localDay()}`);
+      setArrivals(list.filter(a => ['confirmed', 'pending', 'no_show'].includes(a.status)));
+    } catch { /* the queue works without this list */ }
   }, [isStaff]);
 
   // Every 10 seconds, so the doctor and the staff see the same queue and the waiting times stay current
@@ -71,6 +83,15 @@ export default function QueuePage({ role, onQueueChanged, onPatientsChanged }: {
   const waiting = entries.filter(q => q.status === 'waiting').length;
   const done = entries.filter(q => q.status === 'done').length;
 
+  const openRecord = (q: QueueEntry) => setRecord({ id: q.patient_id, full_name: q.patient_name });
+  const callNext = async () => {
+    if (next && await send(`/api/queue/${next.id}/status`, 'PATCH', { status: 'in_consultation' })) openRecord(next);
+  };
+  const remove = async () => {
+    if (removing) await send(`/api/queue/${removing.id}`, 'DELETE', {}, `${formatName(removing.patient_name)} was removed from the queue.`);
+    setRemoving(null);
+  };
+
   const move = async (id: string, to: number) => {
     const from = entries.findIndex(q => q.id === id);
     if (from < 0 || from === to || to < 0 || to >= entries.length) return;
@@ -96,9 +117,7 @@ export default function QueuePage({ role, onQueueChanged, onPatientsChanged }: {
     setConfirming(null);
   };
 
-  const found = useMemo(() => patients
-    .filter(p => p.full_name.toLowerCase().includes(search.trim().toLowerCase()))
-    .sort((a, b) => compareNames(a.full_name, b.full_name)), [patients, search]);
+  const found = useMemo(() => searchPatients(patients, search), [patients, search]);
 
   const pageMenu: MenuItem[] = [
     ...(isStaff ? [{ label: 'Archive day', icon: Archive, onSelect: () => setConfirming('archive') }] : []),
@@ -113,18 +132,18 @@ export default function QueuePage({ role, onQueueChanged, onPatientsChanged }: {
           <p className="text-13 text-text-muted">{queue ? `${waiting} waiting · ${done} done today` : 'Loading today\'s queue'}</p>
         </div>
         {isDoctor && (
-          <Button variant="primary" disabled={!next || busy} onClick={() => next && send(`/api/queue/${next.id}/status`, 'PATCH', { status: 'in_consultation' })}>
+          <Button variant="primary" disabled={!next || busy} onClick={callNext}>
             <UserCheck /> Call next patient
           </Button>
         )}
-        {isStaff && <Button variant="primary" onClick={() => setAdding(true)}><UserPlus /> New patient</Button>}
+        {isStaff && <Button variant="primary" onClick={() => setAdding('')}><UserPlus /> New patient</Button>}
         {pageMenu.length > 0 && <KebabMenu label="Queue actions" variant="secondary" items={pageMenu.map(i => ({ ...i, disabled: !entries.length }))} />}
       </div>
 
       <div className={`grid grid-cols-1 items-start gap-4 ${isStaff ? 'lg:grid-cols-[minmax(0,1fr)_340px]' : ''}`}>
         <Card>
           {!queue ? (failed ? <LoadError what="the queue" onRetry={load} /> : <RowsSkeleton />)
-            : !entries.length ? <EmptyState icon={ListOrdered} title="The queue is empty" message={isStaff ? 'Add patients from the list on this page.' : 'Patients appear here after staff add them.'} />
+            : !entries.length ? <EmptyState icon={ListOrdered} title="The queue is empty" message={isStaff ? 'Click Arrived when a booked patient comes in, or add a walk-in patient.' : 'Patients appear here after staff add them.'} />
             : (
               <ol>
                 {entries.map((q, i) => {
@@ -134,13 +153,14 @@ export default function QueuePage({ role, onQueueChanged, onPatientsChanged }: {
                     <li key={q.id} draggable={isStaff && !open}
                       onDragStart={() => setDragged(q.id)} onDragEnd={() => setDragged(null)} onDragOver={e => e.preventDefault()}
                       onDrop={() => { if (dragged) move(dragged, i); setDragged(null); }}
-                      onDoubleClick={e => { if (!(e.target as HTMLElement).closest('button, textarea')) setRecord({ id: q.patient_id, full_name: q.patient_name }); }}
+                      onDoubleClick={e => { if (!(e.target as HTMLElement).closest('button, textarea')) openRecord(q); }}
                       className={`border-b border-border-subtle transition-opacity last:border-b-0 ${isStaff ? 'cursor-grab' : ''} ${dragged === q.id ? 'opacity-50' : ''}`}>
                       <div className="flex items-center gap-3 px-4 py-3">
                         <span className="w-5 shrink-0 text-right text-13 font-medium text-text-muted">{q.position}</span>
                         <Avatar name={q.patient_name} src={photoUrl(q.profile_photo_path)} />
                         <div className="min-w-0 flex-1">
-                          <p title={q.patient_name} className={`truncate font-medium ${q.status === 'done' ? 'text-text-muted' : ''}`}>{formatName(q.patient_name)}</p>
+                          <button type="button" title={`Open the record of ${q.patient_name}`} onClick={() => openRecord(q)}
+                            className={`block min-h-0! max-w-full cursor-pointer truncate rounded-control text-left font-medium hover:underline ${q.status === 'done' ? 'text-text-muted' : ''}`}>{formatName(q.patient_name)}</button>
                           <p className="truncate text-12 text-text-muted">
                             {[q.status === 'waiting' && `Waiting ${waitTime(q)}`, q.status === 'in_consultation' && `Added ${waitTime(q)} ago`, !open && q.remarks].filter(Boolean).join(' · ')}
                           </p>
@@ -152,11 +172,13 @@ export default function QueuePage({ role, onQueueChanged, onPatientsChanged }: {
                             <ChevronDown className={`transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
                           </IconButton>
                           <KebabMenu size="sm" label={`Actions for ${q.patient_name}`} items={[
-                            { label: 'View record', icon: FileText, onSelect: () => setRecord({ id: q.patient_id, full_name: q.patient_name }) },
+                            { label: 'View record', icon: FileText, onSelect: () => openRecord(q) },
                             ...(isStaff ? [
                               { label: 'Move up', icon: ArrowUp, disabled: i === 0, onSelect: () => { move(q.id, i - 1); } },
                               { label: 'Move down', icon: ArrowDown, disabled: i === entries.length - 1, onSelect: () => { move(q.id, i + 1); } },
                             ] : []),
+                            ...((isStaff || isDoctor) && q.status !== 'waiting' ? [{ label: 'Back to waiting', icon: Undo2, onSelect: () => { send(`/api/queue/${q.id}/status`, 'PATCH', { status: 'waiting' }, `${formatName(q.patient_name)} is waiting again.`); } }] : []),
+                            ...((isStaff || isDoctor) && q.status === 'waiting' ? [{ label: 'Remove from queue', icon: Trash2, danger: true, onSelect: () => setRemoving(q) }] : []),
                           ]} />
                         </span>
                       </div>
@@ -169,28 +191,51 @@ export default function QueuePage({ role, onQueueChanged, onPatientsChanged }: {
         </Card>
 
         {isStaff && (
-          <Card>
-            <CardHeader title="Add to queue" className="pb-3!" />
-            <div className="relative px-4 pb-3">
-              <Search aria-hidden className="absolute left-7 top-[18px] z-10 size-4 -translate-y-1/2 text-text-muted" />
-              <Input aria-label="Search patients" placeholder="Search patients" value={search} onChange={e => setSearch(e.target.value)} inputClassName="pl-9" />
-            </div>
-            <ul className="max-h-[480px] overflow-y-auto border-t border-border">
-              {found.slice(0, 50).map(p => {
-                const inQueue = entries.some(q => q.patient_id === p.id);
-                return (
-                  <li key={p.id} className="flex items-center gap-3 border-b border-border-subtle px-4 py-2 last:border-b-0">
-                    <Avatar name={p.full_name} src={photoUrl(p.profile_photo_path)} size="sm" />
-                    <span title={p.full_name} className="min-w-0 flex-1 truncate text-13 font-medium">{formatName(p.full_name)}</span>
-                    <Button size="sm" disabled={inQueue || busy} aria-label={inQueue ? `${p.full_name} is in the queue` : `Add ${p.full_name} to the queue`}
-                      onClick={() => send('/api/queue', 'POST', { patient_id: p.id })}>{inQueue ? 'Added' : 'Add'}</Button>
+          <div className="flex flex-col gap-4">
+            <Card>
+              <CardHeader title="Today's appointments" note="Click Arrived when the patient is here" className="pb-3!" />
+              <ul className="max-h-[320px] overflow-y-auto border-t border-border">
+                {arrivals?.map(a => (
+                  <li key={a.id} className="flex items-center gap-3 border-b border-border-subtle px-4 py-2 last:border-b-0">
+                    <span className="min-w-0 flex-1">
+                      <span title={a.patient_name} className="block truncate text-13 font-medium">{formatName(a.patient_name)}</span>
+                      <span className="block text-12 text-text-muted">{[a.appointment_time ? formatTime(a.appointment_time) : 'No time set', a.status === 'no_show' && 'late, marked as missed'].filter(Boolean).join(' · ')}</span>
+                    </span>
+                    <Button size="sm" disabled={busy} aria-label={`${a.patient_name} arrived`}
+                      onClick={() => send(`/api/appointments/${a.id}/arrive`, 'POST', {}, `${formatName(a.patient_name)} is in the queue.`)}><CheckCircle2 /> Arrived</Button>
                   </li>
-                );
-              })}
-              {!found.length && <li className="px-4 py-6 text-center text-13 text-text-muted">{queue ? 'No patients found.' : 'Loading patients'}</li>}
-              {found.length > 50 && <li className="px-4 py-3 text-12 text-text-muted">Showing 50 of {plural(found.length, 'patient')}. Type a name to narrow the list.</li>}
-            </ul>
-          </Card>
+                ))}
+                {!arrivals?.length && <li className="px-4 py-6 text-center text-13 text-text-muted">{arrivals ? 'No one else is expected today.' : 'Loading appointments'}</li>}
+              </ul>
+            </Card>
+            <Card>
+              <CardHeader title="Walk-in patient" note="Search by name or phone number" className="pb-3!" />
+              <div className="relative px-4 pb-3">
+                <Search aria-hidden className="absolute left-7 top-[18px] z-10 size-4 -translate-y-1/2 text-text-muted" />
+                <Input aria-label="Search patients" placeholder="Search patients" value={search} onChange={e => setSearch(e.target.value)} inputClassName="pl-9" />
+              </div>
+              <ul className="max-h-[480px] overflow-y-auto border-t border-border">
+                {found.slice(0, 50).map(p => {
+                  const inQueue = entries.some(q => q.patient_id === p.id);
+                  return (
+                    <li key={p.id} className="flex items-center gap-3 border-b border-border-subtle px-4 py-2 last:border-b-0">
+                      <Avatar name={p.full_name} src={photoUrl(p.profile_photo_path)} size="sm" />
+                      <span title={p.full_name} className="min-w-0 flex-1 truncate text-13 font-medium">{formatName(p.full_name)}</span>
+                      <Button size="sm" disabled={inQueue || busy} aria-label={inQueue ? `${p.full_name} is in the queue` : `Add ${p.full_name} to the queue`}
+                        onClick={() => send('/api/queue', 'POST', { patient_id: p.id })}>{inQueue ? 'Added' : 'Add'}</Button>
+                    </li>
+                  );
+                })}
+                {!found.length && (
+                  <li className="flex flex-col items-center gap-3 px-4 py-6 text-center text-13 text-text-muted">
+                    {queue ? 'No patients found.' : 'Loading patients'}
+                    {queue && search.trim() && <Button size="sm" onClick={() => setAdding(search.trim())}><UserPlus /> Add as new patient</Button>}
+                  </li>
+                )}
+                {found.length > 50 && <li className="px-4 py-3 text-12 text-text-muted">Showing 50 of {plural(found.length, 'patient')}. Type a name to narrow the list.</li>}
+              </ul>
+            </Card>
+          </div>
         )}
       </div>
 
@@ -199,8 +244,13 @@ export default function QueuePage({ role, onQueueChanged, onPatientsChanged }: {
           {...(confirming === 'reset'
             ? { title: 'Reset today\'s queue?', confirmLabel: 'Reset queue', message: 'Every entry of today will be deleted, including patients already seen. They will no longer count in the dashboard. This cannot be undone.' }
             : confirming === 'archive'
-              ? { title: 'Archive the day?', confirmLabel: 'Archive day', message: 'Today\'s queue will be cleared from this page. The visits are kept for the dashboard.' }
+              ? { title: 'Archive the day?', confirmLabel: 'Archive day', message: `${entries.length > done ? `${plural(entries.length - done, 'patient')} not done yet will be cleared too. ` : ''}Today's queue will be cleared from this page. The visits are kept for the dashboard.` }
               : { title: 'Mark as done?', confirmLabel: 'Mark as done', message: `The consultation of ${confirming.patient_name} will be marked as complete.` })} />
+      )}
+
+      {removing && (
+        <ConfirmDialog busy={busy} title="Remove from the queue?" confirmLabel="Remove" onCancel={() => setRemoving(null)} onConfirm={remove}
+          message={`${removing.patient_name} will be taken out of today's queue. If adding them marked an appointment as attended, it goes back to confirmed.`} />
       )}
 
       {record && (
@@ -209,9 +259,9 @@ export default function QueuePage({ role, onQueueChanged, onPatientsChanged }: {
         </Drawer>
       )}
 
-      {adding && (
-        <AddPatientModal onClose={() => setAdding(false)}
-          onSaved={async patient => { onPatientsChanged(); await send('/api/queue', 'POST', { patient_id: patient.id }); }} />
+      {adding !== null && (
+        <AddPatientModal initialName={/\d/.test(adding) ? '' : adding} onClose={() => setAdding(null)} onOpenExisting={p => setRecord(p)}
+          onSaved={async patient => { onPatientsChanged(); if (await send('/api/queue', 'POST', { patient_id: patient.id })) setSearch(''); }} />
       )}
 
       {followUp && (followUp.booking

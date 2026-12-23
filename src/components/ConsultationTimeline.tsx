@@ -74,9 +74,11 @@ export default function ConsultationTimeline({ records, patientId, age, role, ad
     } finally { setSaving(false); }
   };
 
-  const create = async ({ vitals: _vitals, ...draft }: ConsultationDraft) => {
+  const create = async (draft: ConsultationDraft) => {
     if (await send('/api/consultation-records', 'POST', { patient_id: patientId, ...draft }, 'Consultation saved.')) onAddingChange(false);
   };
+
+  const markReviewed = (record: SavedConsultation) => send(`/api/consultation-records/${record.id}/mark`, 'PUT', {}, 'Consultation marked as reviewed.');
 
   const update = async (record: SavedConsultation, draft: ConsultationDraft) => {
     const { subjective_clinical_findings, assessment_plan, vitals } = draft;
@@ -106,12 +108,15 @@ export default function ConsultationTimeline({ records, patientId, age, role, ad
               <h3 className="text-14 font-semibold">{formatDate(r.date)}</h3>
               <ReviewPill record={r} />
               {r.reviewed && r.marked_at && <span className="text-12 text-text-muted">{formatDate(r.marked_at)}</span>}
+              {role === 'admin' && !r.reviewed && (
+                <Button size="sm" className="ml-auto" disabled={saving} onClick={() => markReviewed(r)}><CheckCircle2 /> Mark reviewed</Button>
+              )}
               {isStaff && (
                 <KebabMenu className="ml-auto" size="sm" label={`Actions for the consultation of ${formatDate(r.date)}`} items={[
                   { label: 'Edit', icon: Pencil, onSelect: () => { setError(''); onAddingChange(false); setEditing(r.id); } },
                   ...(r.reviewed ? [] : [{
                     label: 'Mark reviewed', icon: CheckCircle2, disabled: saving,
-                    onSelect: () => { send(`/api/consultation-records/${r.id}/mark`, 'PUT', {}, 'Consultation marked as reviewed.'); },
+                    onSelect: () => { markReviewed(r); },
                   }]),
                   { label: 'Delete', icon: Trash2, danger: true, onSelect: () => setDeleting(r) },
                 ]} />

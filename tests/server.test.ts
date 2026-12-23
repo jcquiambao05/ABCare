@@ -403,3 +403,67 @@ test('an account locked after 5 wrong passwords can be unlocked by the Super Adm
   assert.equal((await call(SUPERADMIN, 'PATCH', '/api/auth/users/temp-7/reset-password', { newPassword: 'Test-Password-2!' })).status, 200);
   assert.equal((await login('Test-Password-2!')).status, 200);
 });
+
+const today = async (patient: string, minutes: number, status = 'confirmed') => (await db.pool.query(
+  `INSERT INTO appointments (patient_id, created_by, title, appointment_date, appointment_time, status)
+   VALUES ($1, 'staff-001', 'Visit', CURRENT_DATE, (NOW() + $2 * INTERVAL '1 minute')::time, $3) RETURNING id`, [patient, minutes, status])).rows[0].id as string;
+const statusOf = async (id: string) => (await db.pool.query('SELECT status FROM appointments WHERE id = $1', [id])).rows[0].status;
+const queueOf = async (patient: string) => (await call(STAFF, 'GET', '/api/queue')).data.filter((q: any) => q.patient_id === patient);
+
+test('Arrived marks the appointment attended and adds the patient to the queue once', async () => {
+  await db.pool.query(`INSERT INTO patients (id, full_name) VALUES ('p5', 'Test Five')`);
+  const id = await today('p5', 0, 'no_show'); // late, already marked as missed
+  const arrived = await call(STAFF, 'POST', `/api/appointments/${id}/arrive`);
+  assert.deepEqual([arrived.status, arrived.data.queued], [200, true]);
+  assert.equal(await statusOf(id), 'attended');
+  assert.equal((await call(STAFF, 'POST', `/api/appointments/${id}/arrive`)).data.queued, false);
+  assert.equal((await queueOf('p5')).length, 1);
+  const again = await call(STAFF, 'POST', '/api/queue', { patient_id: 'p5' });
+  assert.equal(again.status, 409);
+  assert.match(again.data.error, /already in the queue/);
+
+  // Removed by mistake correction: the appointment is open again
+  const [entry] = await queueOf('p5');
+  await call(DOCTOR, 'PATCH', `/api/queue/${entry.id}/status`, { status: 'in_consultation' });
+  assert.equal((await call(STAFF, 'DELETE', `/api/queue/${entry.id}`)).status, 400);
+  await call(DOCTOR, 'PATCH', `/api/queue/${entry.id}/status`, { status: 'waiting' });
+  assert.equal((await call(STAFF, 'DELETE', `/api/queue/${entry.id}`)).status, 200);
+  assert.equal(await statusOf(id), 'confirmed');
+  assert.equal((await queueOf('p5')).length, 0);
+  assert.equal((await call(STAFF, 'DELETE', `/api/queue/${entry.id}`)).status, 404);
+});
+
+test('adding a patient to the queue marks their only appointment of today as attended', async () => {
+  await db.pool.query(`INSERT INTO patients (id, full_name) VALUES ('p6', 'Test Six'), ('p7', 'Test Seven')`);
+  const only = await today('p6', 0);
+  assert.equal((await call(STAFF, 'POST', '/api/queue', { patient_id: 'p6' })).status, 200);
+  assert.equal(await statusOf(only), 'attended');
+  const two = [await today('p7', 0), await today('p7', 1)]; // staff choose with Arrived
+  assert.equal((await call(STAFF, 'POST', '/api/queue', { patient_id: 'p7' })).status, 200);
+  assert.deepEqual([await statusOf(two[0]), await statusOf(two[1])], ['confirmed', 'confirmed']);
+  const { rows: [later] } = await db.pool.query(`INSERT INTO appointments (patient_id, created_by, title, appointment_date, status) VALUES ('p6', 'staff-001', 'Later', CURRENT_DATE + 1, 'confirmed') RETURNING id`);
+  assert.equal((await call(STAFF, 'POST', `/api/appointments/${later.id}/arrive`)).status, 400);
+});
+
+test('many patients added at the same time get different positions', async () => {
+  await db.pool.query(`INSERT INTO patients (id, full_name) SELECT 'many-' || n, 'Many ' || n FROM generate_series(1, 8) n`);
+  const added = await Promise.all(Array.from({ length: 8 }, (_, i) => call(STAFF, 'POST', '/api/queue', { patient_id: `many-${i + 1}` })));
+  assert.ok(added.every(a => a.status === 200));
+  assert.equal(new Set(added.map(a => a.data.position)).size, 8);
+});
+
+test('vitals are saved with a new consultation, and the doctor can mark it reviewed', async () => {
+  const saved = await call(STAFF, 'POST', '/api/consultation-records', { patient_id: 'p2', vitals: { heart_rate: 72 } });
+  assert.deepEqual(saved.data.vitals, { heart_rate: 72 });
+  assert.equal((await call(STAFF, 'POST', '/api/consultation-records', { patient_id: 'p2' })).status, 200);
+  assert.equal((await call(DOCTOR, 'PUT', `/api/consultation-records/${saved.data.id}/mark`)).status, 200);
+  assert.equal((await db.pool.query('SELECT reviewed FROM consultation_records WHERE id = $1', [saved.data.id])).rows[0].reviewed, true);
+});
+
+test('reminders are not reported as sent when SMS is not set up', async () => {
+  const { rows: [a] } = await db.pool.query(`INSERT INTO appointments (patient_id, created_by, title, appointment_date, status) VALUES ('p2', 'staff-001', 'Soon', CURRENT_DATE + 2, 'confirmed') RETURNING id`);
+  const res = await call(DOCTOR, 'POST', '/api/appointments/send-reminders');
+  assert.equal(res.status, 400);
+  assert.match(res.data.error, /SMS is not set up/);
+  assert.equal((await db.pool.query('SELECT sms_sent FROM appointments WHERE id = $1', [a.id])).rows[0].sms_sent, false);
+});

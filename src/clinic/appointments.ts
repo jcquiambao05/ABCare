@@ -197,6 +197,18 @@ export function createAppointments(pool: Pool, now: () => Date = () => new Date(
     await logStatus(db, id, from, to, actor);
   }
 
+  /** Adds to the end of today's queue. Returns null when the patient is already waiting or in consultation. */
+  async function enqueue(db: Db, patientId: string) {
+    // One at a time, so two entries never get the same position
+    await db.query("SELECT pg_advisory_xact_lock(hashtext('queue'))");
+    const { rows: [entry] } = await db.query(
+      `INSERT INTO queue (patient_id, position)
+       SELECT $1, COALESCE(MAX(position), 0) + 1 FROM queue WHERE queued_date = CURRENT_DATE AND archived = false
+       HAVING NOT EXISTS (SELECT 1 FROM queue WHERE patient_id = $1 AND queued_date = CURRENT_DATE AND archived = false AND status <> 'done')
+       RETURNING *`, [patientId]);
+    return entry ?? null;
+  }
+
   return {
     freeSlots: (doctorId: string, date: string) => daySlots(pool, doctorId, date),
 
@@ -277,12 +289,50 @@ export function createAppointments(pool: Pool, now: () => Date = () => new Date(
       if (status !== to) await applyStatus(db, id, status, to, actor);
     }),
 
+    /** The patient of today's appointment is here: marks it attended and adds the patient to the queue. */
+    arrive: (id: string, actor: Actor) => transaction(async db => {
+      const { status, date } = await lock(db, id);
+      if (date !== clinicToday(now())) throw new AppointmentError(400, 'Only an appointment of today can be marked as arrived.');
+      if (status === 'cancelled') throw new AppointmentError(400, 'This appointment was cancelled.');
+      if (status !== 'attended') await applyStatus(db, id, status, 'attended', actor);
+      const { rows: [{ patient_id }] } = await db.query('SELECT patient_id FROM appointments WHERE id = $1', [id]);
+      return { patient_id: patient_id as string, entry: await enqueue(db, patient_id) };
+    }),
+
+    /** Adds a patient to today's queue. Their appointment of today, if there is exactly one, becomes attended. */
+    addToQueue: (patientId: string, actor: Actor) => transaction(async db => {
+      const entry = await enqueue(db, patientId);
+      if (!entry) throw new AppointmentError(409, 'This patient is already in the queue.');
+      const { rows } = await db.query(
+        `SELECT id, status FROM appointments WHERE patient_id = $1 AND appointment_date = $2::date
+           AND status IN ('pending', 'confirmed', 'no_show') FOR UPDATE`, [patientId, clinicToday(now())]);
+      if (rows.length === 1) await applyStatus(db, rows[0].id, rows[0].status, 'attended', actor);
+      return entry;
+    }),
+
+    /** Takes a waiting patient out of the queue. An appointment that became attended by adding them is confirmed again. */
+    removeFromQueue: (entryId: string, actor: Actor) => transaction(async db => {
+      const { rows: [entry] } = await db.query('SELECT patient_id, status FROM queue WHERE id = $1 AND archived = false FOR UPDATE', [entryId]);
+      if (!entry) throw new AppointmentError(404, 'This patient is no longer in the queue.');
+      if (entry.status !== 'waiting') throw new AppointmentError(400, 'Only a waiting patient can be removed. Move the patient back to waiting first.');
+      // Both times come from the same transaction, so they are equal
+      const { rows } = await db.query(
+        `SELECT a.id FROM appointments a JOIN queue q ON q.id = $1
+         WHERE a.patient_id = q.patient_id AND a.status = 'attended' AND a.attended_at = q.created_at FOR UPDATE OF a`, [entryId]);
+      for (const a of rows) await applyStatus(db, a.id, 'attended', 'confirmed', actor);
+      await db.query('DELETE FROM queue WHERE id = $1', [entryId]);
+      return entry.patient_id as string;
+    }),
+
     /** Marks appointments 30 minutes past their time as missed, and returns them. */
     async markNoShows(): Promise<{ id: string; full_name: string; contact_number: string | null }[]> {
       const { rows } = await pool.query(`
         WITH due AS (
-          SELECT id, status FROM appointments
+          SELECT id, status FROM appointments a
           WHERE status IN ('pending', 'confirmed')
+            -- a patient in the queue today is at the clinic
+            AND NOT EXISTS (SELECT 1 FROM queue q WHERE q.patient_id = a.patient_id AND q.queued_date = CURRENT_DATE
+              AND a.appointment_date = CURRENT_DATE AND q.archived = false AND q.status <> 'done')
             AND (appointment_date < CURRENT_DATE
               OR (appointment_date = CURRENT_DATE AND appointment_time < CURRENT_TIME - INTERVAL '30 minutes'))
           FOR UPDATE
