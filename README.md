@@ -73,7 +73,7 @@ If email is not set up, password reset codes are written to the app log. Read th
 | Command | Action |
 |---------|--------|
 | `bash manage.sh setup` | First time setup |
-| `bash manage.sh start` | Start all services |
+| `bash manage.sh start` | Start all services. Builds the app first if its files changed |
 | `bash manage.sh stop` | Stop all services. Data is kept |
 | `bash manage.sh restart` | Stop, then start |
 | `bash manage.sh status` | Show containers, health, disk and backups |

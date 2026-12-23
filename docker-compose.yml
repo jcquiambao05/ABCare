@@ -59,6 +59,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      labels:
+        # Set by manage.sh, which uses it to see when the image is out of date
+        abccare.source: ${ABCCARE_SOURCE:-}
     container_name: abccare-app
     restart: unless-stopped
     ports:

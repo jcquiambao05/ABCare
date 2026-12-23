@@ -92,6 +92,28 @@ wait_healthy() {
   return 1
 }
 
+# One value for the current app files. It changes when any of them changes.
+source_id() {
+  (cd "$SCRIPT_DIR" && find Dockerfile package.json package-lock.json tsconfig.json vite.config.ts \
+    index.html server.ts src public -type f -exec cksum {} + | LC_ALL=C sort | cksum | tr ' ' '-')
+}
+
+# The image carries the source_id it was built from, see docker-compose.yml.
+image_current() {
+  [ "$(docker image inspect abccare-app:latest --format '{{index .Config.Labels "abccare.source"}}' 2>/dev/null)" = "$(source_id)" ]
+}
+
+build_app() {
+  ABCCARE_SOURCE="$(source_id)" dc build "$@" app
+}
+
+# Build only when the image is missing or older than the app files.
+ensure_image() {
+  if image_current; then ok "App image is up to date"; return 0; fi
+  info "The app image is missing or older than the app files. Building (may take several minutes)..."
+  build_app || die "Build failed. Nothing was started."
+}
+
 print_ready() {
   echo ""
   ok "ABCare OmniFlow is ready"
@@ -107,12 +129,6 @@ cmd_setup() {
   banner "First-time setup"
   dc version >/dev/null || die "Docker is not available"
   ensure_env
-  if docker image inspect abccare-app:latest &>/dev/null; then
-    ok "App image found, build skipped. To build again: bash manage.sh rebuild"
-  else
-    info "Building the app image (takes several minutes on first run)..."
-    dc build app
-  fi
   cmd_start
   warn "Sign in with a default account and change every default password"
 }
@@ -121,6 +137,7 @@ cmd_start() {
   banner "Starting"
   ensure_env
   if ! service_running app; then require_free_port; fi
+  ensure_image
   dc up -d
   wait_healthy || die "App did not start in time. Check: bash manage.sh logs"
   print_ready stop "bash manage.sh logs"
@@ -171,7 +188,7 @@ cmd_update() {
 }
 
 cmd_rebuild() {
-  dc build app
+  build_app
   dc down
   cmd_start
 }
@@ -404,7 +421,7 @@ Usage: bash manage.sh <command>
 
 Docker:
   setup            First-time setup: create .env, build and start
-  start            Start all services
+  start            Start all services. Builds the app first if its files changed
   stop             Stop all services (data is kept)
   restart          Stop, then start
   status           Show containers, health, disk and backups
@@ -442,7 +459,7 @@ case "${1:-help}" in
   restart)        cmd_stop; cmd_start ;;
   status)         cmd_status ;;
   logs)           dc logs -f --tail=100 app ;;
-  build)          dc build --no-cache app; ok "Build complete. Run: bash manage.sh restart" ;;
+  build)          build_app --no-cache; ok "Build complete. Run: bash manage.sh restart" ;;
   rebuild)        cmd_rebuild ;;
   update)         cmd_update ;;
   image-save)     cmd_image_save ;;
