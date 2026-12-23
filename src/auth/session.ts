@@ -1,19 +1,21 @@
 /**
  * Tokens and access checks shared by server.ts and authRoutes.ts.
  *
- * An access token opens the API. A stage token only allows one unfinished
+ * An access token opens the API and patient files. It is sent only as a cookie
+ * that scripts in the page cannot read. A stage token only allows one unfinished
  * sign in step, so it must never be accepted as an access token.
  */
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
+import type { Pool } from 'pg';
 
-type Stage = 'mfa' | 'mfa-setup' | 'change-password' | 'files';
+type Stage = 'mfa' | 'mfa-setup' | 'change-password';
 
 const ACCESS_HOURS = 8;
-const FILES_COOKIE = 'abccare_files';
+const SESSION_COOKIE = 'abccare_session';
 const secret = () => process.env.JWT_SECRET!;
 
-export const signAccessToken = (userId: string, email: string, role: string) =>
+const signAccessToken = (userId: string, email: string, role: string) =>
   jwt.sign({ userId, email, role }, secret(), { expiresIn: `${ACCESS_HOURS}h` });
 
 export const signStageToken = (userId: string, stage: Stage, seconds: number) =>
@@ -29,45 +31,52 @@ export function readStageToken(token: unknown, stage: Stage): string | null {
   }
 }
 
+/** Used only for the forced password change, which has no session yet. */
 export const bearerToken = (req: Request) => req.headers['authorization']?.split(' ')[1];
-
-export function authenticateToken(req: Request, res: Response, next: NextFunction) {
-  const token = bearerToken(req);
-  if (!token) return res.status(401).json({ error: 'Access token required' });
-  try {
-    const user = jwt.verify(token, secret()) as any;
-    // Only access tokens carry a role
-    if (user.stage || !user.role) throw new Error('Not an access token');
-    (req as any).user = user;
-  } catch {
-    return res.status(403).json({ error: 'Invalid or expired token' });
-  }
-  next();
-}
-
-// ── Patient files ─────────────────────────────────────────────────────────
-// Image tags cannot send the token header, so /uploads uses its own cookie.
-// Scripts cannot read it, and it opens nothing except /uploads.
 
 const cookieOptions = (req: Request) => ({
   httpOnly: true,
   sameSite: 'strict' as const,
-  path: '/uploads',
+  path: '/',
   secure: req.secure || req.headers['x-forwarded-proto'] === 'https',
 });
 
-/** `expiresAt` is in seconds, as in a token's `exp`. */
-export function setFilesCookie(req: Request, res: Response, userId: string, expiresAt?: number) {
-  const seconds = expiresAt ? Math.max(1, expiresAt - Math.floor(Date.now() / 1000)) : ACCESS_HOURS * 3600;
-  res.cookie(FILES_COOKIE, signStageToken(userId, 'files', seconds), { ...cookieOptions(req), maxAge: seconds * 1000 });
+export const setSessionCookie = (req: Request, res: Response, user: { id: string; email: string; role: string }) =>
+  res.cookie(SESSION_COOKIE, signAccessToken(user.id, user.email, user.role), { ...cookieOptions(req), maxAge: ACCESS_HOURS * 3600_000 });
+
+export const clearSessionCookie = (req: Request, res: Response) => res.clearCookie(SESSION_COOKIE, cookieOptions(req));
+
+const sessionToken = (req: Request) =>
+  (req.headers.cookie || '').split('; ').find(c => c.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1);
+
+/** Browsers send cookies by themselves, so a change must come from a page of this app. */
+function isFromOtherSite(req: Request) {
+  const { origin } = req.headers;
+  if (!origin || req.method === 'GET' || req.method === 'HEAD') return false;
+  try { return new URL(origin).host !== req.headers.host; } catch { return true; }
 }
 
-export const clearFilesCookie = (req: Request, res: Response) => res.clearCookie(FILES_COOKIE, cookieOptions(req));
-
-export function requireFilesCookie(req: Request, res: Response, next: NextFunction) {
-  const cookie = (req.headers.cookie || '').split('; ').find(c => c.startsWith(`${FILES_COOKIE}=`));
-  if (!cookie || !readStageToken(cookie.slice(FILES_COOKIE.length + 1), 'files')) {
-    return res.status(401).json({ error: 'Sign in to open this file' });
+/**
+ * A token stays valid for hours, so each request also reads the account.
+ * A deleted account loses access at once, and a changed role applies at once.
+ */
+export const createAccessCheck = (pool: Pool) => async (req: Request, res: Response, next: NextFunction) => {
+  const token = sessionToken(req);
+  // The browser drops the cookie when the session ends. It signs out on the word "expired".
+  if (!token) return res.status(401).json({ error: 'Session expired. Please log in again.' });
+  if (isFromOtherSite(req)) return res.status(403).json({ error: 'This request came from another website.' });
+  let user: any = null;
+  try { user = jwt.verify(token, secret()); } catch { /* refused below */ }
+  try {
+    // Only access tokens carry a role
+    const account = user?.role && !user.stage
+      ? (await pool.query('SELECT email, role FROM admin_users WHERE id = $1 AND approved', [user.userId])).rows[0]
+      : null;
+    if (!account) return res.status(403).json({ error: 'Invalid or expired token' });
+    (req as any).user = { ...user, email: account.email, role: account.role };
+  } catch (err) {
+    console.error('Account check failed:', (err as Error).message);
+    return res.status(500).json({ error: 'Internal server error' });
   }
   next();
-}
+};

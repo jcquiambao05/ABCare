@@ -1,11 +1,11 @@
 import { toast } from '../hooks/useToast';
+import { endSession } from './idle';
 
-export async function api(path: string, opts: RequestInit = {}, token: string | null = null) {
+export async function api(path: string, opts: RequestInit = {}) {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(opts.headers as Record<string, string>),
   };
-  if (token) headers['Authorization'] = `Bearer ${token}`;
 
   let res: Response;
   try {
@@ -15,12 +15,12 @@ export async function api(path: string, opts: RequestInit = {}, token: string | 
     throw new Error('Cannot reach server. Check your connection.');
   }
 
-  // JWT expired or invalid → auto-logout
+  // Session expired or invalid → auto-logout
   if (res.status === 401 || res.status === 403) {
     const data = await res.json().catch(() => ({}));
     const msg: string = data?.error ?? '';
     if (msg.includes('expired') || msg.includes('Invalid') || msg.includes('token')) {
-      localStorage.removeItem('mediflow_auth_token');
+      endSession();
       sessionStorage.setItem('session_expired', '1');
       window.location.href = '/';
       throw new Error('Session expired. Please log in again.');

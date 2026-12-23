@@ -12,7 +12,7 @@ import IdleSignOut from './IdleSignOut';
 import { toast } from '../hooks/useToast';
 import { useTodayQueue } from '../hooks/useTodayQueue';
 import { api } from '../lib/api';
-import { currentIdleState, recordActivity, signOutIdle } from '../lib/idle';
+import { currentIdleState, currentSession, endSession, signOutIdle, startSession } from '../lib/idle';
 import type { Patient } from '../types/index';
 import {
   PreferencesContext,
@@ -36,10 +36,9 @@ const CalendarPage = lazy(() => import('./CalendarPage'));
 const ForceChangePassword = lazy(() => import('./ForceChangePassword'));
 
 export default function App() {
-  const [token, setToken] = useState<string | null>(null);
+  const [session, setSession] = useState<string | null>(null);
   const [role, setRole] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState<string | null>(null);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [activeTab, setActiveTab] = useState('directory');
@@ -60,19 +59,19 @@ export default function App() {
   // Apply preferences to DOM whenever they change
   useEffect(() => { applyPreferences(preferences); }, [preferences]);
 
-  // Validate stored token on mount
+  // Continue the session of this browser, if there is one
   useEffect(() => {
-    const stored = localStorage.getItem('mediflow_auth_token');
+    localStorage.removeItem('mediflow_auth_token'); // earlier versions kept the sign in token here
+    const stored = currentSession();
     if (!stored) { setIsLoading(false); return; }
     // The browser was closed or the PC was off for longer than the limit
     if (currentIdleState().status === 'expired') { signOutIdle(); return; }
-    fetch('/api/auth/me', { headers: { Authorization: `Bearer ${stored}` } })
+    fetch('/api/auth/me')
       .then(r => r.ok ? r.json() : Promise.reject())
       .then(data => {
-        setToken(stored);
+        setSession(stored);
         setRole(data.user.role);
         setDisplayName(data.user.display_name || data.user.name || null);
-        setIsAuthenticated(true);
         // Load saved preferences
         if (data.user.preferences && Object.keys(data.user.preferences).length > 0) {
           const prefs = { ...defaultPreferences, ...data.user.preferences };
@@ -86,41 +85,36 @@ export default function App() {
           setActiveTab(prefs.defaultTab);
         }
       })
-      .catch(() => localStorage.removeItem('mediflow_auth_token'))
+      .catch(endSession)
       .finally(() => setIsLoading(false));
   }, []);
 
-  const updatePreferences = useCallback(async (patch: Partial<Preferences>, tok: string) => {
+  const updatePreferences = useCallback(async (patch: Partial<Preferences>) => {
     const updated = { ...preferences, ...patch };
     setPreferences(updated);
     try {
       await fetch('/api/auth/preferences', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ preferences: updated }),
       });
     } catch { /* preference save failure is non-critical */ }
   }, [preferences]);
 
-  const handleLoginSuccess = async (newToken: string, opts?: { mustChangePassword?: boolean }) => {
+  // The answer of the last sign in step
+  const handleLoginSuccess = async (data: { user: { id: string; role: string }; mustChangePassword?: boolean; token?: string }) => {
     // First-login forced password change
-    if (opts?.mustChangePassword) {
-      setPendingChangeToken(newToken);
+    if (data.mustChangePassword) {
+      setPendingChangeToken(data.token!);
       setMustChangePassword(true);
       return;
     }
-    recordActivity(); // before the token, so other tabs do not see an old time
-    localStorage.setItem('mediflow_auth_token', newToken);
-    setToken(newToken);
-    try {
-      const payload = JSON.parse(atob(newToken.split('.')[1]));
-      setRole(payload.role || 'staff');
-    } catch { setRole('staff'); }
-    setIsAuthenticated(true);
+    setRole(data.user.role);
+    setSession(startSession(data.user.id));
     setIsTransitioning(true); // show the loading transition screen
     // Load preferences from /api/auth/me
     try {
-      const meData = await api('/api/auth/me', {}, newToken);
+      const meData = await api('/api/auth/me');
       setDisplayName(meData.user.display_name || meData.user.name || null);
       if (meData.user.preferences && Object.keys(meData.user.preferences).length > 0) {
         const prefs = { ...defaultPreferences, ...meData.user.preferences };
@@ -133,40 +127,39 @@ export default function App() {
         setActiveTab(prefs.defaultTab);
       }
     } catch { /* use defaults */ }
-    try { const data = await api('/api/patients', {}, newToken); setPatients(data); }
+    try { const data = await api('/api/patients'); setPatients(data); }
     catch { /* directory load failure is non-blocking on login */ }
   };
 
   const handleLogout = () => {
-    fetch('/api/auth/logout', { method: 'POST' }).catch(() => { /* the cookie expires with the session */ });
-    localStorage.removeItem('mediflow_auth_token');
-    setToken(null); setRole(null); setDisplayName(null); setIsAuthenticated(false);
+    endSession();
+    setSession(null); setRole(null); setDisplayName(null);
     setPatients([]); setSelectedId(null); setIsExpanded(false); setShowSearch(false);
     setPreferences(defaultPreferences);
   };
 
   const fetchPatients = useCallback(async () => {
-    if (!token) return;
+    if (!session) return;
     setPatientsLoading(true);
-    try { const data = await api('/api/patients', {}, token); setPatients(data); setPatientsFailed(false); }
+    try { const data = await api('/api/patients'); setPatients(data); setPatientsFailed(false); }
     catch { setPatientsFailed(true); toast.error('Could not load the patient list.'); }
     finally { setPatientsLoading(false); }
-  }, [token, role]);
+  }, [session, role]);
 
-  useEffect(() => { if (isAuthenticated && token) fetchPatients(); }, [isAuthenticated, token, fetchPatients]);
+  useEffect(() => { if (session) fetchPatients(); }, [session, fetchPatients]);
 
-  const { queue, refreshQueue } = useTodayQueue(token, activeTab);
+  const { queue, refreshQueue } = useTodayQueue(session !== null, activeTab);
   const selectedPatient = patients.find(p => p.id === selectedId) ?? null;
 
   const openSearch = useCallback(() => {
     setShowSearch(true);
     // Picks up patients added since the list was loaded
-    api('/api/patients', {}, token).then(setPatients).catch(() => { /* searches the list already loaded */ });
-  }, [token]);
+    api('/api/patients').then(setPatients).catch(() => { /* searches the list already loaded */ });
+  }, []);
 
   // Ctrl+K opens the patient search, unless another dialog is open
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!session) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'k') return;
       e.preventDefault();
@@ -174,7 +167,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isAuthenticated, openSearch]);
+  }, [session, openSearch]);
 
   const openPage = (tab: string) => { setActiveTab(tab); setSelectedId(null); setIsExpanded(false); };
   const openPatient = (id: string) => { setActiveTab('directory'); setSelectedId(id); setIsExpanded(false); };
@@ -187,14 +180,14 @@ export default function App() {
     </div>
   );
 
-  if (!isAuthenticated) return showSignup
+  if (!session) return showSignup
     ? <LazyBoundary><SignupPage onBack={() => setShowSignup(false)} onSignupSuccess={() => { setShowSignup(false); }} /></LazyBoundary>
     : mustChangePassword && pendingChangeToken
       ? <LazyBoundary><ForceChangePassword
           token={pendingChangeToken}
-          onChanged={newToken => {
+          onChanged={data => {
             setMustChangePassword(false);
-            handleLoginSuccess(newToken);
+            handleLoginSuccess(data);
             setPendingChangeToken(null);
           }}
         /></LazyBoundary>
@@ -230,7 +223,7 @@ export default function App() {
             <div className="relative flex min-h-0 flex-1">
               {/* Only hidden while the record is expanded, so its filters and page stay */}
               <div className={isExpanded && selectedPatient ? 'hidden' : 'contents'}>
-                <PatientsPage token={token!} role={role} patients={patients} queue={queue} loading={patientsLoading} failed={patientsFailed}
+                <PatientsPage role={role} patients={patients} queue={queue} loading={patientsLoading} failed={patientsFailed}
                   selectedId={selectedId} onSelect={p => setSelectedId(p.id)} onAdd={() => setIsAddingPatient(true)} onRefresh={fetchPatients} />
               </div>
               {selectedPatient && (
@@ -239,7 +232,6 @@ export default function App() {
                   <LazyBoundary><DetailPanel
                     key={selectedPatient.id}
                     patient={selectedPatient}
-                    token={token!}
                     role={role}
                     onClose={() => { setSelectedId(null); setIsExpanded(false); }}
                     onRefresh={fetchPatients}
@@ -253,16 +245,16 @@ export default function App() {
 
           {/* key: a page that failed to load must not block the other pages */}
           {activeTab !== 'directory' && <LazyBoundary key={activeTab}>
-            {activeTab === 'queue' && token && <QueuePage token={token} role={role} onQueueChanged={refreshQueue} onPatientsChanged={fetchPatients} />}
-            {activeTab === 'calendar' && token && <CalendarPage token={token} role={role} />}
-            {activeTab === 'dashboard' && token && <DashboardPage token={token} role={role} displayName={displayName} queue={queue} onQueueChanged={refreshQueue} onOpenPage={openPage} onOpenPatient={openPatient} />}
-            {activeTab === 'chat' && token && <ChatPage token={token} />}
-            {activeTab === 'audit' && token && <AuditPage token={token} />}
+            {activeTab === 'queue' && <QueuePage role={role} onQueueChanged={refreshQueue} onPatientsChanged={fetchPatients} />}
+            {activeTab === 'calendar' && <CalendarPage role={role} />}
+            {activeTab === 'dashboard' && <DashboardPage role={role} displayName={displayName} queue={queue} onQueueChanged={refreshQueue} onOpenPage={openPage} onOpenPatient={openPatient} />}
+            {activeTab === 'chat' && <ChatPage />}
+            {activeTab === 'audit' && <AuditPage />}
           </LazyBoundary>}
         </main>
 
-        {isAddingPatient && token && (
-          <LazyBoundary><AddPatientModal token={token} onClose={() => setIsAddingPatient(false)} onSaved={fetchPatients} /></LazyBoundary>
+        {isAddingPatient && (
+          <LazyBoundary><AddPatientModal onClose={() => setIsAddingPatient(false)} onSaved={fetchPatients} /></LazyBoundary>
         )}
 
         {showSearch && (
@@ -270,15 +262,15 @@ export default function App() {
             onSelect={p => { setShowSearch(false); openPatient(p.id); }} />
         )}
 
-        {showSettings && token && (
-          <LazyBoundary><SettingsPanel token={token} displayName={displayName} onNameChanged={setDisplayName} onClose={() => setShowSettings(false)} /></LazyBoundary>
+        {showSettings && (
+          <LazyBoundary><SettingsPanel displayName={displayName} onNameChanged={setDisplayName} onClose={() => setShowSettings(false)} /></LazyBoundary>
         )}
 
-        {showAdminPanel && token && role === 'superadmin' && (
-          <LazyBoundary><AdminPanel token={token} onPatientsChanged={fetchPatients} onClose={() => setShowAdminPanel(false)} /></LazyBoundary>
+        {showAdminPanel && role === 'superadmin' && (
+          <LazyBoundary><AdminPanel onPatientsChanged={fetchPatients} onClose={() => setShowAdminPanel(false)} /></LazyBoundary>
         )}
 
-        {token && <IdleSignOut token={token} />}
+        <IdleSignOut session={session} />
 
         {/* Global toast notifications */}
         <ToastContainer />

@@ -110,6 +110,19 @@ else
   log ".env already exists — skipping"
 fi
 
+# Fill a setting that is missing or empty. Never changes one that has a value.
+set_default() {
+  if ! grep -q "^$1=." "$INSTALL_DIR/.env"; then
+    sed -i "/^$1=/d" "$INSTALL_DIR/.env"
+    printf '\n%s=%s\n' "$1" "$2" >> "$INSTALL_DIR/.env"
+    log "$1 set to $2"
+  fi
+}
+# Users reach the app only through Nginx. The firewall cannot block ports that Docker opens.
+set_default APP_BIND 127.0.0.1
+# Nginx reaches the app through the Docker network. Without this, all users share one sign in limit.
+set_default TRUST_PROXY loopback,172.16.0.0/12
+
 # Set secure permissions on .env
 chmod 600 "$INSTALL_DIR/.env"
 log ".env permissions set to 600"
@@ -162,7 +175,7 @@ server {
 
     # Proxy to Node.js app
     location / {
-        proxy_pass http://localhost:$APP_PORT;
+        proxy_pass http://127.0.0.1:$APP_PORT;
         proxy_http_version 1.1;
         proxy_set_header Upgrade \$http_upgrade;
         proxy_set_header Connection 'upgrade';
@@ -177,7 +190,7 @@ server {
 
     # Health check (allow direct)
     location /api/health {
-        proxy_pass http://localhost:$APP_PORT/api/health;
+        proxy_pass http://127.0.0.1:$APP_PORT/api/health;
     }
 }
 EOF

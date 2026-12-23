@@ -18,8 +18,7 @@ const TYPES: { id: string; label: string; icon: LucideIcon }[] = [
 
 const STEPS = { select: 'Step 1 of 3 · Procedure', consent: 'Step 2 of 3 · Consent', sign: 'Step 3 of 3 · Signature' };
 
-export default function ProcedureModal({ token, patientId, role, onClose, onSaved }: {
-  token: string;
+export default function ProcedureModal({ patientId, role, onClose, onSaved }: {
   patientId: string;
   role: string | null;
   onClose: () => void;
@@ -57,7 +56,7 @@ export default function ProcedureModal({ token, patientId, role, onClose, onSave
           consent_form_data: { notes },
           signature_data_url: signature,
         }),
-      }, token);
+      });
       onSaved();
       toast.success('Procedure saved.');
       onClose();

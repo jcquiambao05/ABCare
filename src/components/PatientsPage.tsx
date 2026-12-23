@@ -29,7 +29,6 @@ function PatientStatus({ patient, entry }: { patient: Patient; entry?: QueueEntr
 }
 
 interface Props {
-  token: string;
   role: string | null;
   patients: Patient[];
   queue: QueueEntry[] | null;
@@ -41,7 +40,7 @@ interface Props {
   onRefresh: () => void;
 }
 
-export default function PatientsPage({ token, role, patients, queue, loading, failed, selectedId, onSelect, onAdd, onRefresh }: Props) {
+export default function PatientsPage({ role, patients, queue, loading, failed, selectedId, onSelect, onAdd, onRefresh }: Props) {
   const [tab, setTab] = useState<Tab>('all');
   const [cabinet, setCabinet] = useState('');
   const [sort, setSort] = useState<Sort>('name');
@@ -101,7 +100,7 @@ export default function PatientsPage({ token, role, patients, queue, loading, fa
         </>}
       </div>
 
-      {tab === 'archived' ? <ArchivedPatients token={token} onChanged={onRefresh} /> : (
+      {tab === 'archived' ? <ArchivedPatients onChanged={onRefresh} /> : (
         <Card className="shrink-0">
           {failed && !patients.length ? <LoadError what="patients" onRetry={onRefresh} />
             : loading && !patients.length ? <RowsSkeleton rows={8} />

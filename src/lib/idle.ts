@@ -1,5 +1,5 @@
 /** Automatic sign out. The last activity time is in local storage, so all open tabs share it. */
-export const TOKEN_KEY = 'mediflow_auth_token';
+const SESSION_KEY = 'abccare_session';
 const ACTIVITY_KEY = 'abccare_last_activity';
 
 export const IDLE_MS = 15 * 60_000;
@@ -13,14 +13,29 @@ export function idleState(lastActivity: number | null, now: number) {
 
 export const currentIdleState = () => idleState(Number(localStorage.getItem(ACTIVITY_KEY)) || null, Date.now());
 
-export const hasRecordedActivity = () => localStorage.getItem(ACTIVITY_KEY) !== null;
-
 export const recordActivity = () => localStorage.setItem(ACTIVITY_KEY, String(Date.now()));
+
+/**
+ * The session itself is a cookie that this code cannot read. This mark only says that
+ * someone signed in on this browser. It is different for each sign in, so tabs notice a change.
+ */
+export const currentSession = () => localStorage.getItem(SESSION_KEY);
+
+export function startSession(userId: string) {
+  recordActivity(); // before the mark, so other tabs do not see an old time
+  const session = `${userId}:${Date.now()}`;
+  localStorage.setItem(SESSION_KEY, session);
+  return session;
+}
+
+export function endSession() {
+  localStorage.removeItem(SESSION_KEY);
+  fetch('/api/auth/logout', { method: 'POST', keepalive: true }).catch(() => { /* the cookie expires with the session */ });
+}
 
 /** Reloads the page, so no patient data or open form stays in memory. */
 export function signOutIdle() {
-  fetch('/api/auth/logout', { method: 'POST', keepalive: true }).catch(() => { /* the cookie expires with the session */ });
-  localStorage.removeItem(TOKEN_KEY);
+  endSession();
   sessionStorage.setItem('session_expired', 'idle');
   window.location.replace('/');
 }

@@ -95,6 +95,8 @@ Settings are in `.env`. See `.env.example` for the full list.
 | Setting | Purpose |
 |---------|---------|
 | `APP_PORT` | Port of the web app. Default 3100 |
+| `APP_BIND` | Network address that opens the app port. Empty means all. The Ubuntu server script sets `127.0.0.1`, so users reach the app only through Nginx |
+| `TRUST_PROXY` | Address of the web server in front of the app. The Ubuntu server script sets it. Leave it empty when users open the app port directly |
 | `POSTGRES_PORT` | Database port, open on this PC only. Default 5433 |
 | `JWT_SECRET`, `SESSION_SECRET` | Created by the setup script. The app does not start if `JWT_SECRET` has fewer than 32 characters |
 | `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASS`, `EMAIL_FROM` | Email for password reset codes |

@@ -35,7 +35,7 @@ export function applyPreferences(prefs: Preferences) {
 
 export interface PreferencesContextValue {
   preferences: Preferences;
-  updatePreferences: (patch: Partial<Preferences>, token: string) => Promise<void>;
+  updatePreferences: (patch: Partial<Preferences>) => Promise<void>;
 }
 
 export const PreferencesContext = createContext<PreferencesContextValue>({

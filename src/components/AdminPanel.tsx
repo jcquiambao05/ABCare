@@ -45,14 +45,14 @@ const STATUSES: Record<string, { label: string; tone: StatusTone }> = {
 const nameOf = (u: UserAccount) => u.display_name || u.name || u.email;
 
 /** One list from the server, with reload */
-function useList<T>(path: string, token: string) {
+function useList<T>(path: string) {
   const [items, setItems] = useState<T[] | null>(null);
   const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
     setFailed(false);
-    try { const data = await api(path, {}, token); setItems(Array.isArray(data) ? data : data.emails ?? []); }
+    try { const data = await api(path); setItems(Array.isArray(data) ? data : data.emails ?? []); }
     catch { setFailed(true); }
-  }, [path, token]);
+  }, [path]);
   useEffect(() => { load(); }, [load]);
   return { items, setItems, failed, load };
 }
@@ -78,15 +78,15 @@ function Heading({ title, note, action }: { title: string; note?: ReactNode; act
   );
 }
 
-function Users({ token }: { token: string }) {
-  const { items: users, failed, load } = useList<UserAccount>('/api/auth/users', token);
+function Users() {
+  const { items: users, failed, load } = useList<UserAccount>('/api/auth/users');
   const { busy, run } = useAction();
   const [dialog, setDialog] = useState<{ kind: 'password' | 'authenticator' | 'delete'; user: UserAccount } | null>(null);
   const [next, setNext] = useState('');
   const close = () => { setDialog(null); setNext(''); };
 
   const change = async (path: string, init: RequestInit, done: string) => {
-    if (await run(() => api(`/api/auth/users/${path}`, init, token), done)) { close(); load(); }
+    if (await run(() => api(`/api/auth/users/${path}`, init), done)) { close(); load(); }
   };
 
   return (
@@ -151,15 +151,15 @@ function Users({ token }: { token: string }) {
   );
 }
 
-function GoogleAccess({ token }: { token: string }) {
-  const { items: emails, setItems, failed, load } = useList<string>('/api/auth/google-whitelist', token);
+function GoogleAccess() {
+  const { items: emails, setItems, failed, load } = useList<string>('/api/auth/google-whitelist');
   const { busy, run } = useAction();
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
   const [removing, setRemoving] = useState<string | null>(null);
 
   const save = async (list: string[], done: string) => {
-    const saved = await run(() => api('/api/auth/google-whitelist', { method: 'PUT', body: JSON.stringify({ emails: list }) }, token), done);
+    const saved = await run(() => api('/api/auth/google-whitelist', { method: 'PUT', body: JSON.stringify({ emails: list }) }), done);
     if (saved) setItems(list);
     return saved;
   };
@@ -200,8 +200,8 @@ function GoogleAccess({ token }: { token: string }) {
   );
 }
 
-function AppointmentHistory({ token }: { token: string }) {
-  const { items: log, failed, load } = useList<StatusLogEntry>('/api/admin/appointment-audit/status-log', token);
+function AppointmentHistory() {
+  const { items: log, failed, load } = useList<StatusLogEntry>('/api/admin/appointment-audit/status-log');
   const pill = (status: string) => <StatusPill tone={STATUSES[status]?.tone}>{STATUSES[status]?.label ?? status}</StatusPill>;
   return (
     <>
@@ -229,8 +229,8 @@ function AppointmentHistory({ token }: { token: string }) {
   );
 }
 
-function FaqEntries({ token }: { token: string }) {
-  const { items: entries, failed, load } = useList<FaqEntry>('/api/faq?limit=100', token);
+function FaqEntries() {
+  const { items: entries, failed, load } = useList<FaqEntry>('/api/faq?limit=100');
   const { busy, run } = useAction();
   const [form, setForm] = useState<Omit<FaqEntry, 'id'> & { id?: string } | null>(null);
   const [deleting, setDeleting] = useState<FaqEntry | null>(null);
@@ -238,7 +238,7 @@ function FaqEntries({ token }: { token: string }) {
   const save = async (e: FormEvent) => {
     e.preventDefault();
     const { id, ...fields } = form!;
-    const saved = await run(() => api(id ? `/api/faq/${id}` : '/api/faq', { method: id ? 'PUT' : 'POST', body: JSON.stringify({ ...fields, ...(id ? { is_active: true } : {}), is_draft: false }) }, token), 'The question was saved.');
+    const saved = await run(() => api(id ? `/api/faq/${id}` : '/api/faq', { method: id ? 'PUT' : 'POST', body: JSON.stringify({ ...fields, ...(id ? { is_active: true } : {}), is_draft: false }) }), 'The question was saved.');
     if (saved) { setForm(null); load(); }
   };
 
@@ -278,14 +278,14 @@ function FaqEntries({ token }: { token: string }) {
       )}
       {deleting && (
         <ConfirmDialog danger busy={busy} title="Delete this question?" confirmLabel="Delete" message={deleting.question} onCancel={() => setDeleting(null)}
-          onConfirm={async () => { if (await run(() => api(`/api/faq/${deleting.id}`, { method: 'DELETE' }, token), 'The question was deleted.')) load(); setDeleting(null); }} />
+          onConfirm={async () => { if (await run(() => api(`/api/faq/${deleting.id}`, { method: 'DELETE' }), 'The question was deleted.')) load(); setDeleting(null); }} />
       )}
     </>
   );
 }
 
 /** Super Admin only. Covers the whole app until it is closed. */
-export default function AdminPanel({ token, onClose, onPatientsChanged }: { token: string; onClose: () => void; onPatientsChanged: () => void }) {
+export default function AdminPanel({ onClose, onPatientsChanged }: { onClose: () => void; onPatientsChanged: () => void }) {
   const [tab, setTab] = useState<'users' | 'archive' | 'google' | 'appointments' | 'faq'>('users');
   const { panelRef, onKeyDown } = useDialog(onClose);
   return (
@@ -306,11 +306,11 @@ export default function AdminPanel({ token, onClose, onPatientsChanged }: { toke
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
         <div className="mx-auto max-w-[1080px]">
-          {tab === 'users' && <Users token={token} />}
-          {tab === 'archive' && <><Heading title="Archived patients" note="Hidden from staff and doctors until restored" /><ArchivedPatients token={token} onChanged={onPatientsChanged} /></>}
-          {tab === 'google' && <GoogleAccess token={token} />}
-          {tab === 'appointments' && <AppointmentHistory token={token} />}
-          {tab === 'faq' && <FaqEntries token={token} />}
+          {tab === 'users' && <Users />}
+          {tab === 'archive' && <><Heading title="Archived patients" note="Hidden from staff and doctors until restored" /><ArchivedPatients onChanged={onPatientsChanged} /></>}
+          {tab === 'google' && <GoogleAccess />}
+          {tab === 'appointments' && <AppointmentHistory />}
+          {tab === 'faq' && <FaqEntries />}
         </div>
       </div>
     </div>

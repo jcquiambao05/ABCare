@@ -29,7 +29,7 @@ const minutesOf = (time: string) => { const [h, m] = time.split(':').map(Number)
 const slotsIn = (f: DayForm) => Math.max(0, Math.floor((minutesOf(f.end) - minutesOf(f.start)) / f.minutes)) || 0;
 
 /** The signed-in doctor's weekly hours and blocked dates */
-export default function DoctorSchedulePanel({ token }: { token: string }) {
+export default function DoctorSchedulePanel() {
   const [saved, setSaved] = useState<Schedule[] | null>(null);
   const [forms, setForms] = useState<Record<number, DayForm>>({});
   const [blocks, setBlocks] = useState<ScheduleBlock[]>([]);
@@ -40,13 +40,13 @@ export default function DoctorSchedulePanel({ token }: { token: string }) {
 
   const load = useCallback(async () => {
     try {
-      const [schedules, blocked]: [Schedule[], ScheduleBlock[]] = await Promise.all([api('/api/doctor-schedules', {}, token), api('/api/schedule-blocks', {}, token)]);
+      const [schedules, blocked]: [Schedule[], ScheduleBlock[]] = await Promise.all([api('/api/doctor-schedules'), api('/api/schedule-blocks')]);
       setSaved(schedules);
       setBlocks(blocked);
       setFailed(false);
       return schedules;
     } catch { setFailed(true); return null; }
-  }, [token]);
+  }, []);
 
   useEffect(() => {
     load().then(list => { if (list) setForms(Object.fromEntries(CLINIC_DAYS.map(d => [d, formOf(list.find(s => s.day_of_week === d))]))); });
@@ -67,14 +67,14 @@ export default function DoctorSchedulePanel({ token }: { token: string }) {
         await api('/api/doctor-schedules', {
           method: 'POST',
           body: JSON.stringify({ day_of_week: day, start_time: form.start, end_time: form.end, slot_duration_minutes: form.minutes, max_patients_per_slot: form.max, is_active: true }),
-        }, token);
-      } else if (existing) await api(`/api/doctor-schedules/${existing.id}`, { method: 'DELETE' }, token);
+        });
+      } else if (existing) await api(`/api/doctor-schedules/${existing.id}`, { method: 'DELETE' });
     }, `${DAYS[day]} saved.`);
   };
 
   const addBlock = async () => {
     const body = JSON.stringify({ block_date: blockDate, reason: blockReason.trim() || null });
-    if (await run(() => api('/api/schedule-blocks', { method: 'POST', body }, token), 'Date blocked.')) { setBlockDate(''); setBlockReason(''); }
+    if (await run(() => api('/api/schedule-blocks', { method: 'POST', body }), 'Date blocked.')) { setBlockDate(''); setBlockReason(''); }
   };
 
   if (!saved) return <Card>{failed ? <LoadError what="the schedule" onRetry={load} /> : <RowsSkeleton rows={6} />}</Card>;
@@ -128,7 +128,7 @@ export default function DoctorSchedulePanel({ token }: { token: string }) {
             {blocks.map(b => (
               <li key={b.id} className="flex items-center gap-2 border-b border-border-subtle px-5 py-2.5 last:border-b-0">
                 <span className="min-w-0 flex-1"><span className="block text-13 font-medium">{formatDate(b.block_date)}</span>{b.reason && <span className="block truncate text-12 text-text-muted">{b.reason}</span>}</span>
-                <IconButton size="sm" label={`Unblock ${formatDate(b.block_date)}`} disabled={busy} onClick={() => run(() => api(`/api/schedule-blocks/${b.id}`, { method: 'DELETE' }, token), 'Date unblocked.')}><Trash2 /></IconButton>
+                <IconButton size="sm" label={`Unblock ${formatDate(b.block_date)}`} disabled={busy} onClick={() => run(() => api(`/api/schedule-blocks/${b.id}`, { method: 'DELETE' }), 'Date unblocked.')}><Trash2 /></IconButton>
               </li>
             ))}
           </ul>

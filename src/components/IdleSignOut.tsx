@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Button, Modal } from './ui';
-import { TOKEN_KEY, currentIdleState, hasRecordedActivity, recordActivity, signOutIdle } from '../lib/idle';
+import { currentIdleState, currentSession, recordActivity, signOutIdle } from '../lib/idle';
 
 const ACTIVITY_EVENTS = ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'];
 
 /** Render it only while signed in. */
-export default function IdleSignOut({ token }: { token: string }) {
+export default function IdleSignOut({ session }: { session: string }) {
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
 
   useEffect(() => {
@@ -17,7 +17,7 @@ export default function IdleSignOut({ token }: { token: string }) {
       const { status, secondsLeft } = currentIdleState();
       if (status === 'expired') { leaving = true; signOutIdle(); return null; }
       // Another tab signed out, or another person signed in there
-      if (localStorage.getItem(TOKEN_KEY) !== token) { leaving = true; window.location.reload(); return null; }
+      if (currentSession() !== session) { leaving = true; window.location.reload(); return null; }
       setSecondsLeft(status === 'warning' ? secondsLeft : null);
       return status;
     };
@@ -30,7 +30,6 @@ export default function IdleSignOut({ token }: { token: string }) {
       recordActivity();
     };
 
-    if (!hasRecordedActivity()) recordActivity(); // signed in before this feature existed
     check();
     const timer = setInterval(check, 1000);
     // Browsers slow down timers in hidden tabs
@@ -41,7 +40,7 @@ export default function IdleSignOut({ token }: { token: string }) {
       document.removeEventListener('visibilitychange', check);
       ACTIVITY_EVENTS.forEach(e => window.removeEventListener(e, onActivity, { capture: true }));
     };
-  }, [token]);
+  }, [session]);
 
   if (secondsLeft === null) return null;
 

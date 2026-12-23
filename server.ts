@@ -11,7 +11,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import compression from 'compression';
 import { AiOfflineError, askOllama, isOllamaOnline, requireOllama } from './src/ai/ollama.js';
-import { authenticateToken, requireFilesCookie } from './src/auth/session.js';
+import { createAccessCheck } from './src/auth/session.js';
 import { logoSvg } from './src/lib/logo.js';
 import { PAST_MEDICAL_LABELS, positiveFindings } from './src/lib/medical.js';
 import { AppointmentError, createAppointments, prepareAppointments } from './src/clinic/appointments.js';
@@ -23,6 +23,8 @@ dotenv.config();
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL || "postgresql://postgres:postgres@127.0.0.1:54322/postgres",
 });
+
+const authenticateToken = createAccessCheck(pool);
 
 // Set timezone for all connections so DATE columns don't shift
 pool.on('connect', (client) => {
@@ -253,6 +255,10 @@ async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT || process.env.APP_PORT) || 3100;
 
+  // Addresses of the proxy in front of the app. Request limits then count each user, not the proxy.
+  // Leave it empty without a proxy: otherwise users could send a false address.
+  if (process.env.TRUST_PROXY) app.set('trust proxy', process.env.TRUST_PROXY);
+
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true })); // needed for HTML form submissions (confirmation page)
 
@@ -280,7 +286,7 @@ async function startServer() {
   app.use('/api/auth/signup',          makeLimit(5,   60 * 60 * 1000));
 
   // ── Patient files (signed in users only) ──────────────────────────────
-  app.use('/uploads', requireFilesCookie, express.static('uploads', { cacheControl: false, setHeaders: r => r.setHeader('Cache-Control', 'private, no-cache') }));
+  app.use('/uploads', authenticateToken, express.static('uploads', { cacheControl: false, setHeaders: r => r.setHeader('Cache-Control', 'private, no-cache') }));
 
   // ── Auth routes ────────────────────────────────────────────────────────
   const { default: authRoutes } = await import("./src/auth/authRoutes.js");

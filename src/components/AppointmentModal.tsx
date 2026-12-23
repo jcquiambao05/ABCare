@@ -7,7 +7,6 @@ import ConfirmLink from './ConfirmLink';
 import { Button, DatePicker, Input, Label, Modal, Notice, Select, Spinner, Tabs, Textarea } from './ui';
 
 interface Props {
-  token: string;
   patientId?: string;
   patientName?: string;
   defaultDate?: string;
@@ -39,7 +38,7 @@ function firstOpenDay(wanted?: string): string {
   return localDay(next);
 }
 
-export default function AppointmentModal({ token, patientId, patientName, defaultDate, onClose, onSaved }: Props) {
+export default function AppointmentModal({ patientId, patientName, defaultDate, onClose, onSaved }: Props) {
   const [form, setForm] = useState({
     title: 'Follow-up Consultation', date: firstOpenDay(defaultDate), time: '09:00',
     frequency: 'once' as Frequency, every: 1, endDate: '', notes: '',
@@ -61,26 +60,26 @@ export default function AppointmentModal({ token, patientId, patientName, defaul
   const [slotsLoading, setSlotsLoading] = useState(false);
 
   useEffect(() => {
-    if (!patientId) api('/api/patients', {}, token).then(setPatients).catch(() => setErrors({ patient: 'Could not load the patient list.' }));
-  }, [token, patientId]);
+    if (!patientId) api('/api/patients').then(setPatients).catch(() => setErrors({ patient: 'Could not load the patient list.' }));
+  }, [patientId]);
 
   useEffect(() => {
-    api('/api/doctors', {}, token)
+    api('/api/doctors')
       .then((list: Doctor[]) => { setDoctors(list); if (list.length === 1) setDoctorId(list[0].id); })
       .catch(() => { /* the time field works without the schedule */ });
-  }, [token]);
+  }, []);
 
   useEffect(() => {
     setBlocks([]);
-    if (doctorId) api(`/api/schedule-blocks?doctor_id=${doctorId}`, {}, token).then(setBlocks).catch(() => { /* the slot check below still reports a blocked day */ });
-  }, [doctorId, token]);
+    if (doctorId) api(`/api/schedule-blocks?doctor_id=${doctorId}`).then(setBlocks).catch(() => { /* the slot check below still reports a blocked day */ });
+  }, [doctorId]);
 
   useEffect(() => {
     setSlots([]);
     if (!doctorId || !form.date) return;
     let current = true;
     setSlotsLoading(true);
-    api(`/api/available-slots?doctor_id=${doctorId}&date=${form.date}`, {}, token)
+    api(`/api/available-slots?doctor_id=${doctorId}&date=${form.date}`)
       .then((data: { slots?: Slot[] }) => {
         if (!current) return;
         const list = data.slots ?? [];
@@ -91,7 +90,7 @@ export default function AppointmentModal({ token, patientId, patientName, defaul
       .catch(() => { /* falls back to the time field */ })
       .finally(() => { if (current) setSlotsLoading(false); });
     return () => { current = false; };
-  }, [doctorId, form.date, token]);
+  }, [doctorId, form.date]);
 
   const set = (patch: Partial<typeof form>) => {
     setForm(f => ({ ...f, ...patch }));
@@ -133,7 +132,7 @@ export default function AppointmentModal({ token, patientId, patientName, defaul
           frequency_every: form.every,
           end_date: form.frequency !== 'once' && form.endDate ? form.endDate : null,
         }),
-      }, token);
+      });
       onSaved();
       if (result.confirm_link) setConfirmLink(result.confirm_link);
       else if (result.skipped?.length) setBooked(result);

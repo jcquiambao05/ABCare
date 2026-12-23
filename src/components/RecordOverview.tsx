@@ -26,7 +26,7 @@ type Details = Record<(typeof DETAIL_FIELDS)[number], string>;
 /** Keeps a value that is not in the list, so an older record is not changed by opening the form */
 const withSaved = (options: string[], saved: string) => (saved && !options.includes(saved) ? [saved, ...options] : options);
 
-function DetailsForm({ patient, token, onSaved, onCancel }: { patient: Patient; token: string; onSaved: () => Promise<void>; onCancel: () => void }) {
+function DetailsForm({ patient, onSaved, onCancel }: { patient: Patient; onSaved: () => Promise<void>; onCancel: () => void }) {
   const [form, setForm] = useState<Details>(() => ({
     ...Object.fromEntries(DETAIL_FIELDS.map(k => [k, String(patient[k] ?? '')])) as Details,
     date_of_birth: localDay(patient.date_of_birth || null),
@@ -43,11 +43,11 @@ function DetailsForm({ patient, token, onSaved, onCancel }: { patient: Patient; 
   const save = async () => {
     setSaving(true); setError('');
     try {
-      await api(`/api/patients/${patient.id}`, { method: 'PUT', body: JSON.stringify(form) }, token);
+      await api(`/api/patients/${patient.id}`, { method: 'PUT', body: JSON.stringify(form) });
       if (photo) {
         const body = new FormData();
         body.append('photo', photo.file);
-        const res = await fetch(`/api/patients/${patient.id}/profile-photo`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body });
+        const res = await fetch(`/api/patients/${patient.id}/profile-photo`, { method: 'POST', body });
         if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'The details were saved, but the photo was not.');
       }
       await onSaved();
@@ -91,12 +91,11 @@ function DetailsForm({ patient, token, onSaved, onCancel }: { patient: Patient; 
   );
 }
 
-export default function RecordOverview({ patient, history, consultations, age, token, canEdit, onSaved, onViewConsultations }: {
+export default function RecordOverview({ patient, history, consultations, age, canEdit, onSaved, onViewConsultations }: {
   patient: Patient;
   history: PatientMedicalHistory | null;
   consultations: SavedConsultation[];
   age: number | null;
-  token: string;
   canEdit: boolean;
   onSaved: () => Promise<void>;
   onViewConsultations: () => void;
@@ -151,7 +150,7 @@ export default function RecordOverview({ patient, history, consultations, age, t
 
       <Section title="Details" aside={canEdit && !editing && <Button variant="ghost" size="sm" onClick={() => setEditing(true)}><Pencil /> Edit</Button>}>
         {editing && canEdit ? (
-          <DetailsForm patient={patient} token={token} onCancel={() => setEditing(false)} onSaved={async () => { await onSaved(); setEditing(false); }} />
+          <DetailsForm patient={patient} onCancel={() => setEditing(false)} onSaved={async () => { await onSaved(); setEditing(false); }} />
         ) : (
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-13">
             {[

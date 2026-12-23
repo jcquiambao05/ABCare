@@ -13,8 +13,7 @@ type Tab = 'general' | 'history' | 'consent';
 const EMPTY_FORM = { full_name: '', age: '', gender: '', date_of_birth: '', civil_status: '', address: '', contact_number: '', occupation: '', referred_by: '' };
 const digits = (value: string | null | undefined) => (value ?? '').replace(/\D/g, '');
 
-export default function AddPatientModal({ token, onClose, onSaved }: {
-  token: string;
+export default function AddPatientModal({ onClose, onSaved }: {
   onClose: () => void;
   onSaved: (patient: Patient) => Promise<void> | void;
 }) {
@@ -38,7 +37,7 @@ export default function AddPatientModal({ token, onClose, onSaved }: {
     const name = form.full_name.trim().toLowerCase();
     if (name.length < 3) return null;
     try {
-      const patients: Patient[] = await api('/api/patients', {}, token);
+      const patients: Patient[] = await api('/api/patients');
       return patients.find(p => p.full_name.toLowerCase() === name
         || (digits(form.contact_number) !== '' && digits(p.contact_number) === digits(form.contact_number))) ?? null;
     } catch { return null; } // the check is a help, it must not block saving
@@ -47,7 +46,7 @@ export default function AddPatientModal({ token, onClose, onSaved }: {
   const upload = async (path: string, field: string, file: File) => {
     const body = new FormData();
     body.append(field, file);
-    const res = await fetch(path, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body });
+    const res = await fetch(path, { method: 'POST', body });
     if (!res.ok) toast.warn(`${file.name} was not uploaded. Add it again from the patient record.`);
   };
 
@@ -60,9 +59,9 @@ export default function AddPatientModal({ token, onClose, onSaved }: {
         setDuplicate(found);
         if (found) { setSaving(false); return; }
       }
-      const patient: Patient = await api('/api/patients', { method: 'POST', body: JSON.stringify({ ...form, age: form.age ? parseInt(form.age) : null }) }, token);
+      const patient: Patient = await api('/api/patients', { method: 'POST', body: JSON.stringify({ ...form, age: form.age ? parseInt(form.age) : null }) });
       if (photo) await upload(`/api/patients/${patient.id}/profile-photo`, 'photo', photo.file);
-      await api(`/api/patients/${patient.id}/medical-history`, { method: 'POST', body: JSON.stringify(history) }, token);
+      await api(`/api/patients/${patient.id}/medical-history`, { method: 'POST', body: JSON.stringify(history) });
       if (medicationPhoto) await upload(`/api/patients/${patient.id}/medical-history/image`, 'image', medicationPhoto);
       // The uploads are done, so the list shows the photo at once
       await onSaved(patient);

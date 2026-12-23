@@ -13,7 +13,7 @@ import MfaSetup from './MfaSetup';
 import { Button, Input, Notice, Spinner } from './ui';
 
 interface LoginProps {
-  onLoginSuccess: (token: string, opts?: { mustChangePassword?: boolean }) => void;
+  onLoginSuccess: (data: any) => void;
   onShowSignup: () => void;
 }
 
@@ -73,16 +73,16 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
     return () => clearInterval(timer);
   }, [cooldown]);
 
-  // Handle OAuth callback token from URL
+  // Back from Google: continue with the authenticator code, or show the error
   useEffect(() => {
     const urlParams = new URLSearchParams(window.location.search);
-    const token = urlParams.get('token');
+    const [, step, stageToken] = /^#(mfa|mfa-setup)=(.+)$/.exec(window.location.hash) ?? [];
     const oauthError = urlParams.get('error');
 
-    if (token) {
-      // Clear URL parameters
+    if (stageToken) {
       window.history.replaceState({}, document.title, '/');
-      onLoginSuccess(token);
+      setTempToken(stageToken);
+      setMode(step as 'mfa' | 'mfa-setup');
     } else if (oauthError) {
       window.history.replaceState({}, document.title, '/');
       
@@ -107,11 +107,7 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
           setError('Google sign-in failed. Please try again or use email/password.');
       }
     }
-  }, [onLoginSuccess]);
-
-  // Used after the password step, the code step and the authenticator setup
-  const finishSignIn = (data: any) =>
-    onLoginSuccess(data.token, data.mustChangePassword ? { mustChangePassword: true } : undefined);
+  }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -163,7 +159,7 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
         throw new Error(data.error || 'MFA verification failed');
       }
 
-      finishSignIn(data);
+      onLoginSuccess(data);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -314,7 +310,7 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
         )}
 
         {/* First sign in without an authenticator */}
-        {mode === 'mfa-setup' && <MfaSetup setupToken={tempToken} onDone={finishSignIn} onBack={backToLogin} />}
+        {mode === 'mfa-setup' && <MfaSetup setupToken={tempToken} onDone={onLoginSuccess} onBack={backToLogin} />}
 
         {mode === 'mfa' && (
           <>

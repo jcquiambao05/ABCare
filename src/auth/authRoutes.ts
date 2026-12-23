@@ -13,7 +13,7 @@ import passport from 'passport';
 import { Strategy as GoogleStrategy } from 'passport-google-oauth20';
 import nodemailer from 'nodemailer';
 import {
-  authenticateToken, bearerToken, clearFilesCookie, readStageToken, setFilesCookie, signAccessToken, signStageToken,
+  bearerToken, clearSessionCookie, createAccessCheck, readStageToken, setSessionCookie, signStageToken,
 } from './session.js';
 import { passwordError } from '../lib/signInRules.js';
 
@@ -68,6 +68,7 @@ async function sendOtpEmail(toEmail: string, otp: string, userName: string): Pro
 
 // Initialize auth routes
 export default function initAuthRoutes(pool: Pool) {
+  const authenticateToken = createAccessCheck(pool);
 
   const logEvent = async (user: any, action: string, entityType: string, entityId: string | null, description: string) => {
     try {
@@ -80,7 +81,7 @@ export default function initAuthRoutes(pool: Pool) {
     }
   };
 
-  // Last step of every password sign in, after the authenticator code is accepted
+  // Last step of every sign in, after the authenticator code is accepted
   const finishSignIn = async (req: Request, res: Response, user: any) => {
     if (user.password_must_change) {
       return res.json({ mustChangePassword: true, token: signStageToken(user.id, 'change-password', 15 * 60) });
@@ -88,11 +89,8 @@ export default function initAuthRoutes(pool: Pool) {
     const role = user.role || 'staff';
     await pool.query('UPDATE admin_users SET last_login = NOW() WHERE id = $1', [user.id]);
     await logEvent(user, 'LOGIN', 'session', null, `${user.name || user.email} signed in as ${role}`);
-    setFilesCookie(req, res, user.id);
-    res.json({
-      token: signAccessToken(user.id, user.email, role),
-      user: { id: user.id, email: user.email, name: user.name, role }
-    });
+    setSessionCookie(req, res, { id: user.id, email: user.email, role });
+    res.json({ user: { id: user.id, email: user.email, name: user.name, role } });
   };
   
   // Configure Google OAuth Strategy
@@ -143,8 +141,8 @@ export default function initAuthRoutes(pool: Pool) {
           // Create new admin user from Google account
           const userId = crypto.randomBytes(16).toString('hex');
           const insertResult = await pool.query(
-            `INSERT INTO admin_users (id, email, name, password_hash, mfa_enabled, created_at, last_login)
-             VALUES ($1, $2, $3, $4, FALSE, NOW(), NOW())
+            `INSERT INTO admin_users (id, email, name, password_hash, mfa_enabled, created_at)
+             VALUES ($1, $2, $3, $4, FALSE, NOW())
              RETURNING *`,
             [
               userId,
@@ -157,12 +155,6 @@ export default function initAuthRoutes(pool: Pool) {
           console.log(`✅ New admin user created via Google OAuth: ${email}`);
         } else if (user.approved === false) {
           return done(new Error('Account is waiting for approval'), undefined);
-        } else {
-          // Update last login
-          await pool.query(
-            'UPDATE admin_users SET last_login = NOW() WHERE id = $1',
-            [user.id]
-          );
         }
 
         return done(null, user);
@@ -591,19 +583,10 @@ export default function initAuthRoutes(pool: Pool) {
         return res.redirect('/?error=oauth_failed');
       }
 
-      // Generate JWT token
-      const token = signAccessToken(user.id, user.email, user.role || 'staff');
-
-      // Log the Google OAuth login event (fire-and-forget, non-blocking)
-      pool.query(
-        'INSERT INTO audit_logs (user_id, user_email, action, entity_type, entity_id, description) VALUES ($1,$2,$3,$4,$5,$6)',
-        [user.id, user.email, 'LOGIN', 'session', null, `${user.name || user.email} signed in via Google as ${user.role || 'staff'}`]
-      ).catch(auditErr => {
-        console.error('[AUDIT] Google login audit failed:', (auditErr as Error).message);
-      });
-
-      // Redirect to frontend with token
-      res.redirect(`/?token=${token}`);
+      // Google replaces the password only. The authenticator code is still needed.
+      // The part after # stays in the browser and out of server logs.
+      const [step, seconds] = user.mfa_enabled && user.mfa_secret ? ['mfa', 5 * 60] as const : ['mfa-setup', 15 * 60] as const;
+      res.redirect(`/#${step}=${signStageToken(user.id, step, seconds)}`);
     })(req, res, next);
   });
 
@@ -623,7 +606,6 @@ export default function initAuthRoutes(pool: Pool) {
         return res.status(404).json({ error: 'User not found' });
       }
 
-      setFilesCookie(req, res, userId, (req as any).user.exp);
       res.json({ user });
 
     } catch (error) {
@@ -632,9 +614,9 @@ export default function initAuthRoutes(pool: Pool) {
     }
   });
 
-  // POST /api/auth/logout — the browser drops its own token; only the server can clear the files cookie
+  // POST /api/auth/logout — only the server can clear the session cookie
   router.post('/logout', (req: Request, res: Response) => {
-    clearFilesCookie(req, res);
+    clearSessionCookie(req, res);
     res.json({ success: true });
   });
 

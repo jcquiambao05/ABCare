@@ -60,7 +60,7 @@ function countChange({ value, previous }: Compared, period: string) {
   return percent ? { change: { up: percent > 0, text: `${Math.abs(percent)}%` }, note: `vs ${period}` } : { note: `Same as ${period}` };
 }
 
-function Briefing({ token }: { token: string }) {
+function Briefing() {
   const [text, setText] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [hidden, setHidden] = useState(() => localStorage.getItem('briefing_dismissed_date') === localDay());
@@ -71,15 +71,15 @@ function Briefing({ token }: { token: string }) {
     (async () => {
       try {
         // Nothing is shown when the local AI is off
-        if ((await api('/api/ai/status', {}, token)).online !== true || cancelled) return;
+        if ((await api('/api/ai/status')).online !== true || cancelled) return;
         setLoading(true);
-        const data = await api('/api/ai/daily-briefing', {}, token);
+        const data = await api('/api/ai/daily-briefing');
         if (!cancelled) setText(data.briefing);
       } catch { /* the briefing is optional */ }
       finally { if (!cancelled) setLoading(false); }
     })();
     return () => { cancelled = true; };
-  }, [token, hidden]);
+  }, [hidden]);
 
   if (hidden || (!loading && !text)) return null;
   return (
@@ -94,8 +94,7 @@ function Briefing({ token }: { token: string }) {
   );
 }
 
-export default function DashboardPage({ token, role, displayName, queue, onQueueChanged, onOpenPage, onOpenPatient }: {
-  token: string;
+export default function DashboardPage({ role, displayName, queue, onQueueChanged, onOpenPage, onOpenPatient }: {
   role: string | null;
   displayName: string | null;
   queue: QueueEntry[] | null;
@@ -114,10 +113,10 @@ export default function DashboardPage({ token, role, displayName, queue, onQueue
     if (range === 'custom' && !applied.from) return; // keeps the last numbers until dates are applied
     setFailed(false);
     try {
-      const data = await api(`/api/dashboard/stats?${range === 'custom' ? `from=${applied.from}&to=${applied.to}` : `range=${range}`}`, {}, token);
+      const data = await api(`/api/dashboard/stats?${range === 'custom' ? `from=${applied.from}&to=${applied.to}` : `range=${range}`}`);
       if (isCurrent()) setStats(data);
     } catch { if (isCurrent()) { setFailed(true); setStats(null); } }
-  }, [token, range, applied]);
+  }, [range, applied]);
 
   useEffect(() => {
     let current = true;
@@ -130,7 +129,7 @@ export default function DashboardPage({ token, role, displayName, queue, onQueue
   const callNext = async () => {
     setCalling(true);
     try {
-      await api(`/api/queue/${waiting[0].id}/status`, { method: 'PATCH', body: JSON.stringify({ status: 'in_consultation' }) }, token);
+      await api(`/api/queue/${waiting[0].id}/status`, { method: 'PATCH', body: JSON.stringify({ status: 'in_consultation' }) });
       await onQueueChanged();
     } catch (err) { toast.error((err as Error).message); }
     finally { setCalling(false); }
@@ -167,7 +166,7 @@ export default function DashboardPage({ token, role, displayName, queue, onQueue
           </form>
         )}
 
-        <Briefing token={token} />
+        <Briefing />
 
         {failed ? <Card><LoadError what="the dashboard" onRetry={() => load()} /></Card> : <>
           <div className="grid grid-cols-1 gap-4 min-[480px]:grid-cols-2 xl:grid-cols-4">

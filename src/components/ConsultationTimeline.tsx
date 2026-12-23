@@ -23,7 +23,7 @@ export function TimelineItem({ record, children }: { record: SavedConsultation; 
 }
 
 /** Doctor only. Saves when the field loses focus. */
-function DoctorNotes({ record, token }: { record: SavedConsultation; token: string }) {
+function DoctorNotes({ record }: { record: SavedConsultation }) {
   const [saved, setSaved] = useState(record.doctor_notes ?? '');
   const [status, setStatus] = useState('');
   return (
@@ -33,7 +33,7 @@ function DoctorNotes({ record, token }: { record: SavedConsultation; token: stri
         const notes = e.target.value;
         if (notes === saved) return;
         try {
-          await api(`/api/consultation-records/${record.id}/doctor-notes`, { method: 'PATCH', body: JSON.stringify({ doctor_notes: notes }) }, token);
+          await api(`/api/consultation-records/${record.id}/doctor-notes`, { method: 'PATCH', body: JSON.stringify({ doctor_notes: notes }) });
           setSaved(notes);
           setStatus('Notes saved.');
         } catch (err) {
@@ -44,10 +44,9 @@ function DoctorNotes({ record, token }: { record: SavedConsultation; token: stri
   );
 }
 
-export default function ConsultationTimeline({ records, token, patientId, age, role, adding, onAddingChange, onRefresh }: {
+export default function ConsultationTimeline({ records, patientId, age, role, adding, onAddingChange, onRefresh }: {
   /** Newest first, as the server sends them */
   records: SavedConsultation[];
-  token: string;
   patientId: string;
   age: number | null;
   role: string | null;
@@ -64,7 +63,7 @@ export default function ConsultationTimeline({ records, token, patientId, age, r
   const send = async (path: string, method: string, body: unknown, done: string): Promise<boolean> => {
     setSaving(true); setError('');
     try {
-      await api(path, { method, body: JSON.stringify(body) }, token);
+      await api(path, { method, body: JSON.stringify(body) });
       await onRefresh();
       toast.success(done);
       return true;
@@ -135,7 +134,7 @@ export default function ConsultationTimeline({ records, token, patientId, age, r
                 ))}
               </p>
             )}
-            {role === 'admin' && <DoctorNotes record={r} token={token} />}
+            {role === 'admin' && <DoctorNotes record={r} />}
           </TimelineItem>
         ))}
       </ol>

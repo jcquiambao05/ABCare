@@ -39,14 +39,13 @@ function Choice<T extends string>({ label, value, onChange, items }: {
   );
 }
 
-export default function SettingsPanel({ token, onClose, displayName, onNameChanged }: {
-  token: string;
+export default function SettingsPanel({ onClose, displayName, onNameChanged }: {
   onClose: () => void;
   displayName: string | null;
   onNameChanged: (name: string) => void;
 }) {
   const { preferences, updatePreferences } = usePreferences();
-  const set = (patch: Partial<Preferences>) => updatePreferences(patch, token);
+  const set = (patch: Partial<Preferences>) => updatePreferences(patch);
   const [name, setName] = useState(displayName ?? '');
   const [nameError, setNameError] = useState('');
   const [current, setCurrent] = useState('');
@@ -57,7 +56,7 @@ export default function SettingsPanel({ token, onClose, displayName, onNameChang
 
   // Not api(): it signs the user out when an answer mentions an invalid value, such as a wrong current password
   const send = async (path: string, method: string, body: unknown) => {
-    const res = await fetch(path, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'The change was not saved.');
   };
 

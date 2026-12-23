@@ -53,12 +53,12 @@ function reportHtml(logs: AuditLog[], day: string): string {
 </body></html>`;
 }
 
-function PrintReport({ token, onClose }: { token: string; onClose: () => void }) {
+function PrintReport({ onClose }: { onClose: () => void }) {
   const [day, setDay] = useState(localDay());
   const [message, setMessage] = useState('');
   const print = () => {
     setMessage('');
-    const page = api(`/api/audit-logs?date=${day}`, {}, token).then((logs: AuditLog[]) => {
+    const page = api(`/api/audit-logs?date=${day}`).then((logs: AuditLog[]) => {
       if (!logs.length) throw new Error(`Nothing was recorded on ${formatDate(day)}.`);
       return reportHtml(logs, day);
     });
@@ -73,7 +73,7 @@ function PrintReport({ token, onClose }: { token: string; onClose: () => void })
   );
 }
 
-export default function AuditPage({ token }: { token: string }) {
+export default function AuditPage() {
   const [logs, setLogs] = useState<AuditLog[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [month, setMonth] = useState('');
@@ -85,9 +85,9 @@ export default function AuditPage({ token }: { token: string }) {
 
   const load = useCallback(async () => {
     setFailed(false);
-    try { setLogs(await api(`/api/audit-logs${month ? `?month=${month}` : ''}`, {}, token)); }
+    try { setLogs(await api(`/api/audit-logs${month ? `?month=${month}` : ''}`)); }
     catch { setFailed(true); }
-  }, [token, month]);
+  }, [month]);
   useEffect(() => { setLogs(null); load(); }, [load]);
   useEffect(() => { setShown(PAGE); }, [month, actor, action, search]);
 
@@ -151,7 +151,7 @@ export default function AuditPage({ token }: { token: string }) {
             {found.length > shown && <div className="border-t border-border p-3 text-center"><Button onClick={() => setShown(n => n + PAGE)}>Show {Math.min(PAGE, found.length - shown)} more</Button></div>}
           </>}
       </Card>
-      {printing && <PrintReport token={token} onClose={() => setPrinting(false)} />}
+      {printing && <PrintReport onClose={() => setPrinting(false)} />}
     </div>
   );
 }

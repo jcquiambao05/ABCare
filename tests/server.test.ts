@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { createServer as createTcpServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
+import speakeasy from 'speakeasy';
 import { startTestDb } from './testDb.js';
 
 const JWT_SECRET = 'test-secret-that-is-longer-than-32-characters';
@@ -31,6 +33,30 @@ const ollama = createServer((req, res) => {
   });
 });
 
+// Accepts every email and keeps its text
+const emails: string[] = [];
+const smtp = createTcpServer(socket => {
+  let buffer = '';
+  let inMessage = false;
+  socket.on('error', () => { /* the app closed the connection */ });
+  socket.write('220 test ESMTP\r\n');
+  socket.on('data', chunk => {
+    buffer += chunk;
+    for (;;) {
+      const end = buffer.indexOf(inMessage ? '\r\n.\r\n' : '\r\n');
+      if (end < 0) return;
+      const text = buffer.slice(0, end);
+      buffer = buffer.slice(end + (inMessage ? 5 : 2));
+      if (inMessage) { emails.push(text); inMessage = false; socket.write('250 OK\r\n'); }
+      else if (/^EHLO/i.test(text)) socket.write('250-test\r\n250 AUTH PLAIN\r\n');
+      else if (/^AUTH/i.test(text)) socket.write('235 OK\r\n');
+      else if (/^DATA/i.test(text)) { inMessage = true; socket.write('354 Go\r\n'); }
+      else if (/^QUIT/i.test(text)) socket.end('221 Bye\r\n');
+      else socket.write('250 OK\r\n');
+    }
+  });
+});
+
 const freePort = () => new Promise<number>(resolve => {
   const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as AddressInfo; s.close(() => resolve(port)); });
 });
@@ -39,7 +65,7 @@ async function call(token: string, method: string, url: string, body?: unknown) 
   const form = body instanceof FormData;
   const res = await fetch(base + url, {
     method,
-    headers: { Authorization: `Bearer ${token}`, ...(form ? {} : { 'Content-Type': 'application/json' }) },
+    headers: { Cookie: `abccare_session=${token}`, ...(form ? {} : { 'Content-Type': 'application/json' }) },
     body: form ? body : body && JSON.stringify(body),
   });
   return { status: res.status, data: await res.json() as any };
@@ -50,6 +76,7 @@ before(async () => {
   await db.pool.query(`INSERT INTO patients (id, full_name) VALUES ('p1', 'Test One'), ('p2', 'Test Two')`);
   await db.pool.query(`INSERT INTO consultation_records (id, patient_id, assessment_plan, doctor_notes) VALUES ('c1', 'p1', 'Rest', 'PRIVATE-NOTE')`);
   await new Promise<void>(resolve => ollama.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>(resolve => smtp.listen(0, '127.0.0.1', resolve));
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
   let output = '';
@@ -57,7 +84,9 @@ before(async () => {
     cwd: folder,
     env: {
       PATH: process.env.PATH, NODE_ENV: 'production', TZ: 'Asia/Manila', PORT: String(port), DATABASE_URL: db.url, JWT_SECRET,
-      SESSION_SECRET: JWT_SECRET, CLINIC_ADDRESS: 'Test address', DOCTOR_PRC_NUMBER: 'TEST-1', OLLAMA_HOST: `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`,
+      SESSION_SECRET: JWT_SECRET, CLINIC_ADDRESS: 'Test address', DOCTOR_PRC_NUMBER: 'TEST-1', TRUST_PROXY: 'loopback',
+      EMAIL_HOST: '127.0.0.1', EMAIL_PORT: String((smtp.address() as AddressInfo).port), EMAIL_USER: 'test', EMAIL_PASS: 'test',
+      OLLAMA_HOST: `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`,
     },
   });
   server.stdout!.on('data', d => { output += d; });
@@ -71,6 +100,7 @@ before(async () => {
 after(async () => {
   if (server && server.exitCode === null) { server.kill(); await new Promise(r => server.once('exit', r)); }
   ollama.close();
+  smtp.close();
   await db?.stop();
   rmSync(folder, { recursive: true, force: true });
 });
@@ -174,4 +204,87 @@ test('a patient with logged appointments can be permanently deleted', async () =
   assert.equal((await call(SUPERADMIN, 'DELETE', '/api/patients/p1/permanent')).status, 200);
   const { rows } = await db.pool.query("SELECT (SELECT COUNT(*) FROM patients WHERE id = 'p1')::int AS p1, (SELECT COUNT(*) FROM patients WHERE id = 'p2')::int AS p2");
   assert.deepEqual(rows[0], { p1: 0, p2: 1 });
+});
+
+test('a deleted account loses access at once', async () => {
+  await db.pool.query(`INSERT INTO admin_users (id, email, name, password_hash, role) VALUES ('temp-1', 'temp1@test.local', 'Temp', 'x', 'staff')`);
+  const token = tokenOf('temp-1', 'staff');
+  const openFile = async () => (await fetch(`${base}/uploads/none.png`, { headers: { Cookie: `abccare_session=${token}` } })).status;
+  assert.equal((await call(token, 'GET', '/api/patients')).status, 200);
+  assert.notEqual(await openFile(), 403);
+
+  assert.equal((await call(SUPERADMIN, 'DELETE', '/api/auth/users/temp-1')).status, 200);
+
+  const refused = await call(token, 'GET', '/api/patients');
+  assert.equal(refused.status, 403);
+  assert.match(refused.data.error, /expired/); // the browser signs out on this text
+  assert.equal((await call(token, 'GET', '/api/auth/me')).status, 403);
+  assert.equal(await openFile(), 403);
+});
+
+test('access follows the current role, not the role at sign in', async () => {
+  await db.pool.query(`INSERT INTO admin_users (id, email, name, password_hash, role) VALUES ('temp-2', 'temp2@test.local', 'Temp', 'x', 'staff')`);
+  assert.equal((await call(tokenOf('temp-2', 'superadmin'), 'GET', '/api/auth/users')).status, 403);
+  await db.pool.query(`UPDATE admin_users SET approved = FALSE WHERE id = 'temp-2'`);
+  assert.equal((await call(tokenOf('temp-2', 'staff'), 'GET', '/api/patients')).status, 403);
+});
+
+const forgot = (email: string, address: string) => fetch(`${base}/api/auth/forgot-password`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': address }, body: JSON.stringify({ email }),
+});
+
+test('behind Nginx, each address has its own request limit', async () => {
+  for (let i = 0; i < 5; i++) assert.notEqual((await forgot('nobody@test.local', '203.0.113.1')).status, 429);
+  assert.equal((await forgot('nobody@test.local', '203.0.113.1')).status, 429);
+  assert.notEqual((await forgot('nobody@test.local', '203.0.113.2')).status, 429);
+});
+
+test('a password reset code arrives by email', async () => {
+  await db.pool.query(`INSERT INTO admin_users (id, email, name, password_hash, role) VALUES ('temp-3', 'temp3@test.local', 'Temp', 'x', 'staff')`);
+  assert.equal((await forgot('temp3@test.local', '203.0.113.3')).status, 200);
+  for (let i = 0; i < 40 && !emails.length; i++) await new Promise(r => setTimeout(r, 50));
+  assert.equal(emails.length, 1);
+  assert.match(emails[0], /^To: temp3@test\.local/m);
+  assert.match(emails[0], /\b\d{6}\b/);
+});
+
+const post = (url: string, body: unknown, headers: Record<string, string> = {}) => fetch(base + url, {
+  method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
+});
+
+test('sign in gives the session only as a cookie that scripts cannot read', async () => {
+  const secret = speakeasy.generateSecret().base32;
+  await db.pool.query(`INSERT INTO admin_users (id, email, name, password_hash, role, mfa_enabled, mfa_secret) VALUES ('temp-4', 'temp4@test.local', 'Temp', $1, 'staff', TRUE, $2)`,
+    [await bcrypt.hash('Test-Password-1!', 4), secret]);
+  const first = await post('/api/auth/login', { email: 'temp4@test.local', password: 'Test-Password-1!' });
+  assert.equal(first.headers.get('set-cookie'), null);
+  const { tempToken } = await first.json() as any;
+  assert.equal((await call(tempToken, 'GET', '/api/patients')).status, 403); // the password alone opens nothing
+
+  const done = await post('/api/auth/verify-mfa', { tempToken, mfaCode: speakeasy.totp({ secret, encoding: 'base32' }) });
+  const cookie = done.headers.get('set-cookie')!;
+  assert.match(cookie, /^abccare_session=.*HttpOnly.*SameSite=Strict/);
+  assert.doesNotMatch(cookie, /Secure/);
+  const body = await done.json() as any;
+  assert.equal(body.token, undefined);
+  assert.equal(body.user.id, 'temp-4');
+
+  const session = cookie.split(';')[0];
+  assert.equal((await fetch(`${base}/api/patients`, { headers: { Cookie: session } })).status, 200);
+  assert.equal((await fetch(`${base}/api/patients`, { headers: { Authorization: `Bearer ${session.split('=')[1]}` } })).status, 401);
+  assert.equal((await fetch(`${base}/api/patients`)).status, 401);
+  assert.equal((await fetch(`${base}/uploads/none.png`)).status, 401);
+
+  const out = await post('/api/auth/logout', {}, { Cookie: session });
+  assert.match(out.headers.get('set-cookie')!, /^abccare_session=;/);
+
+  const https = await post('/api/auth/verify-mfa', { tempToken, mfaCode: speakeasy.totp({ secret, encoding: 'base32' }) }, { 'X-Forwarded-Proto': 'https' });
+  assert.match(https.headers.get('set-cookie')!, /Secure/);
+});
+
+test('another website cannot send changes as the signed in user', async () => {
+  const send = (origin: string) => post('/api/patients', { full_name: 'Test Origin' }, { Cookie: `abccare_session=${STAFF}`, Origin: origin });
+  assert.equal((await send('http://127.0.0.1:1')).status, 403);
+  assert.equal((await send('null')).status, 403);
+  assert.equal((await send(base)).status, 200);
 });

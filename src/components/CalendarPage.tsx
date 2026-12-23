@@ -72,7 +72,7 @@ function MonthList({ title, appointments, onClose }: { title: string; appointmen
   );
 }
 
-export default function CalendarPage({ token, role }: { token: string; role: string | null }) {
+export default function CalendarPage({ role }: { role: string | null }) {
   const today = localDay();
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [selected, setSelected] = useState<string | null>(today);
@@ -90,21 +90,21 @@ export default function CalendarPage({ token, role }: { token: string; role: str
 
   const load = useCallback(async () => {
     try {
-      setAppointments(await api(`/api/appointments?month=${key}`, {}, token));
+      setAppointments(await api(`/api/appointments?month=${key}`));
       setFailed(false);
     } catch { setFailed(true); }
-  }, [key, token]);
+  }, [key]);
 
   // The doctor's own blocked days. For everyone else, a day is closed only when every doctor blocked it.
   const loadBlocks = useCallback(async () => {
     try {
       const lists: ScheduleBlock[][] = role === 'admin'
-        ? [await api('/api/schedule-blocks', {}, token)]
-        : await Promise.all((await api('/api/doctors', {}, token)).map((d: { id: string }) => api(`/api/schedule-blocks?doctor_id=${d.id}`, {}, token)));
+        ? [await api('/api/schedule-blocks')]
+        : await Promise.all((await api('/api/doctors')).map((d: { id: string }) => api(`/api/schedule-blocks?doctor_id=${d.id}`)));
       const days = lists.map(list => new Map(list.map(b => [localDay(b.block_date), b.reason])));
       setBlocks(new Map([...(days[0] ?? [])].filter(([day]) => days.every(d => d.has(day)))));
     } catch { /* the booking form checks the day again */ }
-  }, [role, token]);
+  }, [role]);
 
   useEffect(() => { setAppointments(null); load(); }, [load]);
   useEffect(() => { loadBlocks(); }, [loadBlocks, view]);
@@ -136,21 +136,21 @@ export default function CalendarPage({ token, role }: { token: string; role: str
   };
 
   const attend = (a: Appointment) => act(async () => {
-    await api(`/api/appointments/${a.id}/attend`, { method: 'PATCH', body: '{}' }, token);
+    await api(`/api/appointments/${a.id}/attend`, { method: 'PATCH', body: '{}' });
     toast.success('Appointment marked as attended.');
     await load();
   });
   const cancel = (a: Appointment, following: boolean) => act(async () => {
-    const { cancelled } = await api(`/api/appointments/${a.id}${following ? '?following=true' : ''}`, { method: 'DELETE' }, token);
+    const { cancelled } = await api(`/api/appointments/${a.id}${following ? '?following=true' : ''}`, { method: 'DELETE' });
     toast.success(following ? `${plural(cancelled, 'appointment')} cancelled.` : 'Appointment cancelled.');
     await load();
   });
   const newLink = (a: Appointment) => act(async () => {
-    const result = await api(`/api/appointments/${a.id}/resend-token`, { method: 'POST', body: '{}' }, token);
+    const result = await api(`/api/appointments/${a.id}/resend-token`, { method: 'POST', body: '{}' });
     if (result.confirm_link) setLink(result.confirm_link);
   });
   const sendReminders = () => act(async () => {
-    const r = await api('/api/appointments/send-reminders', { method: 'POST', body: '{}' }, token);
+    const r = await api('/api/appointments/send-reminders', { method: 'POST', body: '{}' });
     const summary = `${plural(r.sent, 'reminder')} sent for ${formatDate(r.targetDate)}.`;
     if (r.failed) toast.warn(`${summary} ${r.failed} failed.`);
     else toast.success(summary);
@@ -178,7 +178,7 @@ export default function CalendarPage({ token, role }: { token: string; role: str
         ]} />
       </div>
 
-      {view === 'schedule' && canManage ? <DoctorSchedulePanel token={token} /> : (
+      {view === 'schedule' && canManage ? <DoctorSchedulePanel /> : (
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
           <Card className="overflow-hidden">
             <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
@@ -279,7 +279,7 @@ export default function CalendarPage({ token, role }: { token: string; role: str
       )}
 
       {dialog === 'book' && (
-        <AppointmentModal token={token} defaultDate={view === 'calendar' && selected && !selectedClosed ? selected : undefined}
+        <AppointmentModal defaultDate={view === 'calendar' && selected && !selectedClosed ? selected : undefined}
           onClose={() => setDialog(null)} onSaved={() => { load(); toast.success('Appointment saved.'); }} />
       )}
       {dialog === 'list' && <MonthList title={`Appointments in ${monthName}`} appointments={appointments ?? []} onClose={() => setDialog(null)} />}

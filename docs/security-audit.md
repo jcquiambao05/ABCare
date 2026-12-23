@@ -9,14 +9,8 @@ Reviewed against the source code on 21 December 2026. This is a code review, not
 | No. | Severity | Issue | Location | Fix |
 |-----|----------|-------|----------|-----|
 | 1 | High | No encryption when the app is opened directly on port 3100 | `docker-compose.yml` | Use the Ubuntu server deployment with a domain, which adds HTTPS |
-| 2 | High | The installed Nodemailer version has a known vulnerability. The fix is in version 10, a major update | `package.json` | Update and test email |
-| 3 | Medium | The sign in token is kept in browser local storage, where a script injection could read it | `src/components/App.tsx` | Use an httpOnly cookie |
-| 4 | Medium | Behind Nginx, all users share one request limit, because Express does not trust the proxy address | `server.ts` | Set `trust proxy` |
-| 5 | Medium | Docker publishes the app port on all interfaces, so the firewall rule in the server deployment may not block it | `docker-compose.yml` | Bind to `127.0.0.1` when Nginx is used |
 | 6 | Low | No Content Security Policy | `server.ts` | Add a policy |
 | 7 | Low | Audit records can be changed by anyone with database access | `database/full_schema.sql` | Restrict database permissions |
-| 9 | Medium | Google sign in does not ask for the app's authenticator code. It relies on the security of the Google account | `src/auth/authRoutes.ts` | Require the code after Google sign in |
-| 10 | Medium | A deleted account keeps API and file access until its token expires, up to 8 hours | `src/auth/session.ts` | Check the account in the database on each request |
 
 The first person to sign in to a default account sets its authenticator. Sign in to all three accounts right after installation, before other people can reach the app.
 
@@ -24,6 +18,12 @@ The first person to sign in to a default account sets its authenticator. Sign in
 
 | Issue | Current state |
 |-------|---------------|
+| The sign in token was kept in browser local storage | The token is an httpOnly cookie, which scripts in the page cannot read |
+| Google sign in did not ask for the authenticator code | Google replaces the password only. The code is still needed, and an account without an authenticator must set one up |
+| Docker opened the app port to the network on the server deployment | The Ubuntu server script sets `APP_BIND` to `127.0.0.1`, so users reach the app only through Nginx |
+| A deleted account kept access for up to 8 hours | Each request checks the account in the database. Deleted accounts lose access at once, and role changes apply at once |
+| Nodemailer version with known vulnerabilities | Updated to version 10.6.11 |
+| Behind Nginx, all users shared one request limit | `TRUST_PROXY` sets the proxy address. The Ubuntu server script sets it. It is empty by default |
 | No automatic sign out after inactivity | The browser signs out after 15 minutes without activity, with a warning 1 minute before. The token itself still expires after 8 hours |
 | Files in `/uploads` opened without sign in | A signed in session is required. The Nginx rule that blocked photos on the server deployment is removed |
 | Open signup gave staff or doctor access | The superadmin must approve each new account |
@@ -50,7 +50,7 @@ The first person to sign in to a default account sets its authenticator. Sign in
 * Uploads are limited by file type and size.
 * Google sign in is limited to listed email addresses.
 * React escapes text by default, and the source does not insert raw HTML into pages.
-* API requests use a token header, not cookies, so other websites cannot send requests as the user. A cookie is used only to open files in `/uploads`.
+* The session cookie is `SameSite=Strict`, and changes sent from another website are refused, so other websites cannot send requests as the user.
 
 ## Philippine Data Privacy Act (RA 10173)
 

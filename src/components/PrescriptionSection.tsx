@@ -62,7 +62,7 @@ function PrescriptionForm({ initial, allergy, onSave, onCancel }: {
   );
 }
 
-export default function PrescriptionSection({ patient, allergy, token, role }: { patient: PrintedPatient & { id: string }; allergy: string | null; token: string; role: string | null }) {
+export default function PrescriptionSection({ patient, allergy, role }: { patient: PrintedPatient & { id: string }; allergy: string | null; role: string | null }) {
   const [prescriptions, setPrescriptions] = useState<Prescription[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -73,21 +73,21 @@ export default function PrescriptionSection({ patient, allergy, token, role }: {
 
   const load = useCallback(async () => {
     setFailed(false);
-    try { setPrescriptions(await api(`/api/prescriptions/${patientId}`, {}, token)); }
+    try { setPrescriptions(await api(`/api/prescriptions/${patientId}`)); }
     catch { setFailed(true); }
-  }, [patientId, token]);
+  }, [patientId]);
 
   useEffect(() => { load(); }, [load]);
 
   const create = async (form: Form, allergy_confirmed: boolean) => {
-    await api('/api/prescriptions', { method: 'POST', body: JSON.stringify({ patient_id: patientId, type: 'typed', ...form, allergy_confirmed }) }, token);
+    await api('/api/prescriptions', { method: 'POST', body: JSON.stringify({ patient_id: patientId, type: 'typed', ...form, allergy_confirmed }) });
     setAdding(false);
     toast.success('Prescription saved.');
     await load();
   };
 
   const update = async (id: string, form: Form, allergy_confirmed: boolean) => {
-    await api(`/api/prescriptions/${id}`, { method: 'PUT', body: JSON.stringify({ ...form, allergy_confirmed }) }, token);
+    await api(`/api/prescriptions/${id}`, { method: 'PUT', body: JSON.stringify({ ...form, allergy_confirmed }) });
     setEditing(null);
     toast.success('Prescription saved.');
     await load();
@@ -98,7 +98,7 @@ export default function PrescriptionSection({ patient, allergy, token, role }: {
     const day = localDay(rx.created_at);
     const medicines = (prescriptions ?? []).filter(p => p.medication_name && localDay(p.created_at) === day).reverse(); // in the order written
     try {
-      const page = api('/api/clinic-details', {}, token).then(clinic => prescriptionHtml(patient, medicines, clinic));
+      const page = api('/api/clinic-details').then(clinic => prescriptionHtml(patient, medicines, clinic));
       page.catch(err => toast.error(`The prescription was not printed: ${(err as Error).message}`));
       printPage(page);
     } catch (err) { toast.error((err as Error).message); }
@@ -107,7 +107,7 @@ export default function PrescriptionSection({ patient, allergy, token, role }: {
   const remove = async (rx: Prescription) => {
     setDeleting(null);
     try {
-      await api(`/api/prescriptions/${rx.id}`, { method: 'DELETE' }, token);
+      await api(`/api/prescriptions/${rx.id}`, { method: 'DELETE' });
       toast.success('Prescription deleted.');
       await load();
     } catch (err) { toast.error(`The prescription was not deleted: ${(err as Error).message}`); }

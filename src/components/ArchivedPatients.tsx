@@ -9,7 +9,7 @@ import { Avatar, Button, Card, ConfirmDialog, EmptyState, KebabMenu, LoadError, 
 type ArchivedPatient = Patient & { archived_at: string; archived_by_name: string | null };
 
 /** Super Admin only: restore an archived patient, or delete the record for good */
-export default function ArchivedPatients({ token, onChanged }: { token: string; onChanged?: () => void }) {
+export default function ArchivedPatients({ onChanged }: { onChanged?: () => void }) {
   const [patients, setPatients] = useState<ArchivedPatient[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [deleting, setDeleting] = useState<ArchivedPatient | null>(null);
@@ -18,10 +18,10 @@ export default function ArchivedPatients({ token, onChanged }: { token: string; 
   const load = useCallback(async () => {
     setFailed(false);
     try {
-      const list: ArchivedPatient[] = await api('/api/patients/archived/list', {}, token);
+      const list: ArchivedPatient[] = await api('/api/patients/archived/list');
       setPatients(list.sort((a, b) => compareNames(a.full_name, b.full_name)));
     } catch { setFailed(true); }
-  }, [token]);
+  }, []);
 
   useEffect(() => { load(); }, [load]);
 
@@ -59,7 +59,7 @@ export default function ArchivedPatients({ token, onChanged }: { token: string; 
               <Td>
                 <span className="flex items-center justify-end gap-1">
                   <Button size="sm" disabled={busy}
-                    onClick={() => run(() => api(`/api/patients/${p.id}/restore`, { method: 'POST' }, token), `${p.full_name} is back in the patient list.`)}>
+                    onClick={() => run(() => api(`/api/patients/${p.id}/restore`, { method: 'POST' }), `${p.full_name} is back in the patient list.`)}>
                     <RotateCcw /> Restore
                   </Button>
                   <KebabMenu label={`More actions for ${p.full_name}`} size="sm"
@@ -74,7 +74,7 @@ export default function ArchivedPatients({ token, onChanged }: { token: string; 
         <ConfirmDialog danger busy={busy} title="Delete this patient permanently?" confirmLabel="Delete permanently"
           message={`All records of ${deleting.full_name} will be erased: consultations, prescriptions and files. This cannot be undone.`}
           onCancel={() => setDeleting(null)}
-          onConfirm={() => run(() => api(`/api/patients/${deleting.id}/permanent`, { method: 'DELETE' }, token), `${deleting.full_name} was permanently deleted.`)} />
+          onConfirm={() => run(() => api(`/api/patients/${deleting.id}/permanent`, { method: 'DELETE' }), `${deleting.full_name} was permanently deleted.`)} />
       )}
     </Card>
   );

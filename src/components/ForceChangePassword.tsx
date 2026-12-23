@@ -5,7 +5,7 @@ import { Button, Notice, Spinner } from './ui';
 
 interface Props {
   token: string;
-  onChanged: (token: string) => void;
+  onChanged: (data: any) => void;
 }
 
 export default function ForceChangePassword({ token, onChanged }: Props) {
@@ -35,7 +35,7 @@ export default function ForceChangePassword({ token, onChanged }: Props) {
       });
       const data = await res.json();
       if (!res.ok) { setError(data.error || 'Failed to change password'); return; }
-      onChanged(data.token);
+      onChanged(data);
     } catch {
       setError('Network error. Please try again.');
     } finally {

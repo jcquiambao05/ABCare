@@ -6,10 +6,9 @@ import type { ChartImage } from '../types/index';
 import { buttonClass, Card, ConfirmDialog, EmptyState, KebabMenu, Modal, Notice, Spinner } from './ui';
 
 /** Photos and PDF scans of the paper chart */
-export default function RecordFiles({ patientId, files, token, canEdit, onChanged }: {
+export default function RecordFiles({ patientId, files, canEdit, onChanged }: {
   patientId: string;
   files: ChartImage[];
-  token: string;
   canEdit: boolean;
   onChanged: () => Promise<void>;
 }) {
@@ -20,7 +19,7 @@ export default function RecordFiles({ patientId, files, token, canEdit, onChange
 
   // Not api(): it sends JSON, and an upload needs the browser to set the form headers
   const request = async (path: string, init: RequestInit) => {
-    const res = await fetch(path, { ...init, headers: { Authorization: `Bearer ${token}` } });
+    const res = await fetch(path, init);
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Server error ${res.status}`);
   };
 

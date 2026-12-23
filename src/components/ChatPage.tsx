@@ -45,7 +45,7 @@ function Faq() {
   );
 }
 
-export default function ChatPage({ token }: { token: string }) {
+export default function ChatPage() {
   const [tab, setTab] = useState<'chat' | 'faq'>('chat');
   const [online, setOnline] = useState<boolean | null>(null); // null while checking
   const [messages, setMessages] = useState<Message[]>([
@@ -60,8 +60,8 @@ export default function ChatPage({ token }: { token: string }) {
 
   // Asks the server if the local AI (Ollama) is running
   const checkAi = useCallback(() => {
-    api('/api/ai/status', {}, token).then(d => setOnline(d.online === true)).catch(() => setOnline(false));
-  }, [token]);
+    api('/api/ai/status').then(d => setOnline(d.online === true)).catch(() => setOnline(false));
+  }, []);
   useEffect(() => { checkAi(); }, [checkAi]);
 
   // Without the AI the FAQ opens, unless a chat is already going on
@@ -75,7 +75,7 @@ export default function ChatPage({ token }: { token: string }) {
     setInput('');
     setBusy(true);
     try {
-      const data = await api('/api/chat', { method: 'POST', body: JSON.stringify({ message: text, history }) }, token);
+      const data = await api('/api/chat', { method: 'POST', body: JSON.stringify({ message: text, history }) });
       setMessages(m => [...m, { role: 'model', text: data.text }]);
     } catch {
       setMessages(m => [...m, { role: 'model', text: 'The assistant could not answer. Try again, or look in the FAQ tab.' }]);

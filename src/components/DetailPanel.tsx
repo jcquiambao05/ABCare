@@ -23,7 +23,6 @@ type Tab = 'overview' | 'history' | 'consults' | 'procedures' | 'rx' | 'files';
 
 interface Props {
   patient: Pick<Patient, 'id' | 'full_name'> & Partial<Patient>;
-  token: string;
   role: string | null;
   onClose: () => void;
   onRefresh: () => void;
@@ -33,7 +32,7 @@ interface Props {
 }
 
 /** One patient's record. Give it key={patient.id}, so nothing typed for one patient stays for the next. */
-export default function DetailPanel({ patient, token, role, onClose, onRefresh, isExpanded = false, onToggleExpand }: Props) {
+export default function DetailPanel({ patient, role, onClose, onRefresh, isExpanded = false, onToggleExpand }: Props) {
   const [record, setRecord] = useState<PatientRecord | null>(null);
   const [files, setFiles] = useState<ChartImage[]>([]);
   const [procedures, setProcedures] = useState<Procedure[]>([]);
@@ -48,9 +47,9 @@ export default function DetailPanel({ patient, token, role, onClose, onRefresh, 
   const loadData = useCallback(async () => {
     try {
       const [data, images, procs] = await Promise.all([
-        api(`/api/patients/${patient.id}`, {}, token),
-        api(`/api/patients/${patient.id}/chart-images`, {}, token),
-        api(`/api/procedures/${patient.id}`, {}, token),
+        api(`/api/patients/${patient.id}`),
+        api(`/api/patients/${patient.id}/chart-images`),
+        api(`/api/procedures/${patient.id}`),
       ]);
       setRecord(data);
       setFiles(images);
@@ -60,7 +59,7 @@ export default function DetailPanel({ patient, token, role, onClose, onRefresh, 
       setFailed(true);
       toast.error('Could not load the patient record.');
     }
-  }, [patient.id, token]);
+  }, [patient.id]);
 
   useEffect(() => { loadData(); }, [loadData]);
 
@@ -77,7 +76,7 @@ export default function DetailPanel({ patient, token, role, onClose, onRefresh, 
   const toggleVerified = async () => {
     setBusy(true);
     try {
-      const result = await api(`/api/patients/${patient.id}/verify`, { method: 'PATCH' }, token);
+      const result = await api(`/api/patients/${patient.id}/verify`, { method: 'PATCH' });
       await refreshAll();
       toast.success(result.verified ? 'Patient marked as verified.' : 'Verification removed.');
     } catch (err) { toast.error((err as Error).message); }
@@ -87,7 +86,7 @@ export default function DetailPanel({ patient, token, role, onClose, onRefresh, 
   const archive = async () => {
     setBusy(true);
     try {
-      await api(`/api/patients/${patient.id}`, { method: 'DELETE' }, token);
+      await api(`/api/patients/${patient.id}`, { method: 'DELETE' });
       toast.success(`${patient.full_name} was archived.`);
       onRefresh();
       onClose();
@@ -98,7 +97,7 @@ export default function DetailPanel({ patient, token, role, onClose, onRefresh, 
     setDialog(null);
     if (!record) return;
     const page = async () => {
-      const prescriptions = options.sections.prescriptions ? await api(`/api/prescriptions/${patient.id}`, {}, token) : [];
+      const prescriptions = options.sections.prescriptions ? await api(`/api/prescriptions/${patient.id}`) : [];
       return patientRecordHtml({ patient: record, history: record.medical_history, consultations, procedures, prescriptions }, options);
     };
     try {
@@ -126,14 +125,14 @@ export default function DetailPanel({ patient, token, role, onClose, onRefresh, 
 
   const content: Record<Tab, () => ReactNode> = {
     overview: () => (
-      <RecordOverview patient={record!} history={record!.medical_history} consultations={consultations} age={age} token={token}
+      <RecordOverview patient={record!} history={record!.medical_history} consultations={consultations} age={age}
         canEdit={isStaff} onSaved={refreshAll} onViewConsultations={() => openTab('consults')} />
     ),
-    history: () => <RecordHistory patientId={patient.id} history={record!.medical_history} token={token} canEdit={isStaff} onSaved={loadData} />,
+    history: () => <RecordHistory patientId={patient.id} history={record!.medical_history} canEdit={isStaff} onSaved={loadData} />,
     consults: () => (
       <div className="flex flex-col gap-6">
         <VitalsTrend records={consultations} />
-        <ConsultationTimeline records={consultations} token={token} patientId={patient.id} age={age} role={role}
+        <ConsultationTimeline records={consultations} patientId={patient.id} age={age} role={role}
           adding={addingConsultation} onAddingChange={setAddingConsultation} onRefresh={loadData} />
       </div>
     ),
@@ -157,8 +156,8 @@ export default function DetailPanel({ patient, token, role, onClose, onRefresh, 
         )}
       </div>
     ),
-    rx: () => <PrescriptionSection patient={shown} allergy={allergy ? allergy.notes : null} token={token} role={role} />,
-    files: () => <RecordFiles patientId={patient.id} files={files} token={token} canEdit={isStaff} onChanged={loadData} />,
+    rx: () => <PrescriptionSection patient={shown} allergy={allergy ? allergy.notes : null} role={role} />,
+    files: () => <RecordFiles patientId={patient.id} files={files} canEdit={isStaff} onChanged={loadData} />,
   };
 
   return (
@@ -214,9 +213,9 @@ export default function DetailPanel({ patient, token, role, onClose, onRefresh, 
           : opened.map(id => <div key={id} role="tabpanel" hidden={id !== tab} className={id === tab ? 'fade-in' : ''}>{content[id]()}</div>)}
       </div>
 
-      {dialog === 'procedure' && <ProcedureModal token={token} patientId={patient.id} role={role} onClose={() => setDialog(null)} onSaved={loadData} />}
+      {dialog === 'procedure' && <ProcedureModal patientId={patient.id} role={role} onClose={() => setDialog(null)} onSaved={loadData} />}
       {dialog === 'print' && <PrintOptionsModal patientName={shown.full_name} onClose={() => setDialog(null)} onPrint={print} />}
-      {dialog === 'book' && <AppointmentModal token={token} patientId={patient.id} patientName={shown.full_name} onClose={() => setDialog(null)} onSaved={() => toast.success('Appointment saved.')} />}
+      {dialog === 'book' && <AppointmentModal patientId={patient.id} patientName={shown.full_name} onClose={() => setDialog(null)} onSaved={() => toast.success('Appointment saved.')} />}
       {dialog === 'unverify' && (
         <ConfirmDialog title="Remove verification?" confirmLabel="Remove verification" busy={busy} onCancel={() => setDialog(null)} onConfirm={toggleVerified}
           message={`${shown.full_name} will show as unverified until a doctor verifies the record again.`} />

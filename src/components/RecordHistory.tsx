@@ -8,10 +8,9 @@ import HistoryFields, { historyForm, type HistoryForm } from './HistoryFields';
 import { Button, Notice } from './ui';
 
 /** Shows what was reported. The full checklist appears only while editing. */
-export default function RecordHistory({ patientId, history, token, canEdit, onSaved }: {
+export default function RecordHistory({ patientId, history, canEdit, onSaved }: {
   patientId: string;
   history: PatientMedicalHistory | null;
-  token: string;
   canEdit: boolean;
   onSaved: () => Promise<void>;
 }) {
@@ -22,7 +21,7 @@ export default function RecordHistory({ patientId, history, token, canEdit, onSa
   const save = async () => {
     setSaving(true); setError('');
     try {
-      await api(`/api/patients/${patientId}/medical-history`, { method: 'POST', body: JSON.stringify(draft) }, token);
+      await api(`/api/patients/${patientId}/medical-history`, { method: 'POST', body: JSON.stringify(draft) });
       await onSaved();
       setDraft(null);
     } catch (err) { setError((err as Error).message); }

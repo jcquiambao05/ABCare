@@ -18,8 +18,7 @@ function Remarks({ entry, onSave }: { entry: QueueEntry; onSave: (remarks: strin
   );
 }
 
-export default function QueuePage({ token, role, onQueueChanged, onPatientsChanged }: {
-  token: string;
+export default function QueuePage({ role, onQueueChanged, onPatientsChanged }: {
   role: string | null;
   /** Updates the count in the sidebar */
   onQueueChanged: () => void;
@@ -41,12 +40,12 @@ export default function QueuePage({ token, role, onQueueChanged, onPatientsChang
 
   const load = useCallback(async () => {
     try {
-      const [q, p] = await Promise.all([api('/api/queue', {}, token), isStaff ? api('/api/patients', {}, token) : []]);
+      const [q, p] = await Promise.all([api('/api/queue'), isStaff ? api('/api/patients') : []]);
       setQueue(q);
       setPatients(p);
       setFailed(false);
     } catch { setFailed(true); }
-  }, [token, isStaff]);
+  }, [isStaff]);
 
   // Every 10 seconds, so the doctor and the staff see the same queue and the waiting times stay current
   useEffect(() => {
@@ -58,7 +57,7 @@ export default function QueuePage({ token, role, onQueueChanged, onPatientsChang
   const send = async (path: string, method: string, body: unknown, done?: string): Promise<boolean> => {
     setBusy(true);
     try {
-      await api(path, { method, body: JSON.stringify(body) }, token);
+      await api(path, { method, body: JSON.stringify(body) });
       if (done) toast.success(done);
       await load();
       onQueueChanged();
@@ -79,13 +78,13 @@ export default function QueuePage({ token, role, onQueueChanged, onPatientsChang
     list.splice(to, 0, ...list.splice(from, 1));
     const ordered = list.map((q, i) => ({ ...q, position: i + 1 }));
     setQueue(ordered); // shown at once; load() brings back the saved order if this fails
-    try { await api('/api/queue/reorder', { method: 'PATCH', body: JSON.stringify(ordered.map(({ id, position }) => ({ id, position }))) }, token); }
+    try { await api('/api/queue/reorder', { method: 'PATCH', body: JSON.stringify(ordered.map(({ id, position }) => ({ id, position }))) }); }
     catch (err) { toast.error((err as Error).message); load(); }
   };
 
   const saveRemarks = async (entry: QueueEntry, remarks: string) => {
     try {
-      await api(`/api/queue/${entry.id}/remarks`, { method: 'PATCH', body: JSON.stringify({ remarks }) }, token);
+      await api(`/api/queue/${entry.id}/remarks`, { method: 'PATCH', body: JSON.stringify({ remarks }) });
       setQueue(list => list && list.map(q => (q.id === entry.id ? { ...q, remarks } : q)));
     } catch (err) { toast.error(`Remarks were not saved: ${(err as Error).message}`); }
   };
@@ -206,17 +205,17 @@ export default function QueuePage({ token, role, onQueueChanged, onPatientsChang
 
       {record && (
         <Drawer wide label={`Record of ${record.full_name}`} onClose={() => setRecord(null)}>
-          <DetailPanel key={record.id} patient={record} token={token} role={role} onClose={() => setRecord(null)} onRefresh={() => { load(); onPatientsChanged(); }} />
+          <DetailPanel key={record.id} patient={record} role={role} onClose={() => setRecord(null)} onRefresh={() => { load(); onPatientsChanged(); }} />
         </Drawer>
       )}
 
       {adding && (
-        <AddPatientModal token={token} onClose={() => setAdding(false)}
+        <AddPatientModal onClose={() => setAdding(false)}
           onSaved={async patient => { onPatientsChanged(); await send('/api/queue', 'POST', { patient_id: patient.id }); }} />
       )}
 
       {followUp && (followUp.booking
-        ? <AppointmentModal token={token} patientId={followUp.entry.patient_id} patientName={followUp.entry.patient_name} onClose={() => setFollowUp(null)} onSaved={() => toast.success('Appointment saved.')} />
+        ? <AppointmentModal patientId={followUp.entry.patient_id} patientName={followUp.entry.patient_name} onClose={() => setFollowUp(null)} onSaved={() => toast.success('Appointment saved.')} />
         : <ConfirmDialog title="Book a follow-up?" message={`The consultation of ${followUp.entry.patient_name} is complete.`} confirmLabel="Book follow-up" cancelLabel="Not now"
             onCancel={() => setFollowUp(null)} onConfirm={() => setFollowUp({ ...followUp, booking: true })} />)}
     </div>
