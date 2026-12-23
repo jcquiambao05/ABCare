@@ -345,6 +345,18 @@ cmd_reset_mfa() {
   ok "Authenticator reset for $result. The next sign in asks again whether to use one."
 }
 
+# For a superadmin who is locked out. Other accounts are unlocked in the Admin Panel.
+cmd_unlock() {
+  local email="${1:-}" result
+  [ -n "$email" ] || die "Usage: bash manage.sh unlock <email>"
+  service_running postgres || die "The database is not running. Run: bash manage.sh start"
+  result=$(echo "UPDATE admin_users SET failed_login_attempts = 0, locked_until = NULL WHERE email = lower(:'email') RETURNING email;" \
+    | dc exec -T postgres sh -c 'psql -qtA -v ON_ERROR_STOP=1 -v email="$1" -U "$POSTGRES_USER" "$POSTGRES_DB"' _ "$email") \
+    || die "Unlock failed"
+  [ -n "$result" ] || die "No account with email $email"
+  ok "$result can sign in again"
+}
+
 # ── Local development (Supabase + npm run dev) ─────────────────────────────
 
 # True only if the saved PID is a process group started from this folder.
@@ -447,6 +459,7 @@ Local development (Linux):
 
 Other:
   reset-mfa <email>  Remove a lost authenticator from an account
+  unlock <email>     Unlock an account after 5 wrong passwords
   security         Check for secrets before a git push
 
 HELP
@@ -471,6 +484,7 @@ case "${1:-help}" in
   dev)            cmd_dev ;;
   dev-stop)       cmd_dev_stop "${2:-}" ;;
   reset-mfa)      cmd_reset_mfa "${2:-}" ;;
+  unlock)         cmd_unlock "${2:-}" ;;
   security)       exec bash "$SCRIPT_DIR/scripts/check-secrets.sh" ;;
   help|-h|--help) cmd_help ;;
   *)              cmd_help; die "Unknown command: $1" ;;

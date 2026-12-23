@@ -205,7 +205,7 @@ export default function initAuthRoutes(pool: Pool) {
       // Check if account is locked
       if (user.locked_until && new Date(user.locked_until) > new Date()) {
         return res.status(423).json({ 
-          error: 'Account temporarily locked due to multiple failed attempts. Try again later.' 
+          error: `This account is locked after 5 wrong passwords. Try again at ${new Date(user.locked_until).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Manila' })}, or ask the Super Admin to unlock it.`
         });
       }
 
@@ -214,8 +214,8 @@ export default function initAuthRoutes(pool: Pool) {
       const isValidPassword = await bcrypt.compare(passwordToCheck, user.password_hash);
 
       if (!isValidPassword) {
-        // Increment failed attempts
-        const failedAttempts = (user.failed_login_attempts || 0) + 1;
+        // Increment failed attempts. After a lock has ended, the count starts again.
+        const failedAttempts = (user.locked_until ? 0 : user.failed_login_attempts || 0) + 1;
         const lockUntil = failedAttempts >= 5 
           ? new Date(Date.now() + 15 * 60 * 1000) // Lock for 15 minutes
           : null;
@@ -224,6 +224,7 @@ export default function initAuthRoutes(pool: Pool) {
           'UPDATE admin_users SET failed_login_attempts = $1, locked_until = $2 WHERE id = $3',
           [failedAttempts, lockUntil, user.id]
         );
+        if (lockUntil) await logEvent(user, 'ACCOUNT_LOCKED', 'user', user.id, `${user.email} was locked for 15 minutes after 5 wrong passwords`);
 
         return res.status(401).json({ 
           error: 'Invalid email or password',
@@ -394,7 +395,7 @@ export default function initAuthRoutes(pool: Pool) {
 
       const passwordHash = await bcrypt.hash(newPassword, 12);
       await pool.query(
-        'UPDATE admin_users SET password_hash = $1, password_must_change = FALSE, reset_token = NULL, reset_token_expiry = NULL, reset_token_created_at = NULL, password_changed_at = NOW() WHERE id = $2',
+        'UPDATE admin_users SET password_hash = $1, password_must_change = FALSE, reset_token = NULL, reset_token_expiry = NULL, reset_token_created_at = NULL, failed_login_attempts = 0, locked_until = NULL, password_changed_at = NOW() WHERE id = $2',
         [passwordHash, user.id]
       );
 
@@ -879,9 +880,10 @@ export default function initAuthRoutes(pool: Pool) {
   router.get('/users', authenticateToken, requireSuperAdmin, async (req: Request, res: Response) => {
     try {
       const result = await pool.query(
-        'SELECT id, email, name, display_name, role, approved, mfa_enabled, created_at, last_login FROM admin_users ORDER BY created_at ASC'
+        'SELECT id, email, name, display_name, role, approved, mfa_enabled, created_at, last_login, locked_until FROM admin_users ORDER BY created_at ASC'
       );
-      res.json(result.rows);
+      // Only a lock that is still running
+      res.json(result.rows.map(u => ({ ...u, locked_until: u.locked_until && new Date(u.locked_until) > new Date() ? u.locked_until : null })));
     } catch (error) {
       res.status(500).json({ error: 'Internal server error' });
     }
@@ -908,9 +910,11 @@ export default function initAuthRoutes(pool: Pool) {
 
   // PATCH /api/auth/users/:id/approve — allow a signup account to sign in
   // PATCH /api/auth/users/:id/reset-mfa — for a lost phone; the next sign in asks again whether to use one
+  // PATCH /api/auth/users/:id/unlock — ends the 15 minute lock after 5 wrong passwords
   const accountActions = {
     approve: { set: 'approved = TRUE', action: 'APPROVE_ACCOUNT', text: 'Approved account' },
     'reset-mfa': { set: 'mfa_enabled = FALSE, mfa_secret = NULL, mfa_secret_temp = NULL, mfa_skipped = FALSE', action: 'RESET_MFA', text: 'Reset authenticator for' },
+    unlock: { set: 'failed_login_attempts = 0, locked_until = NULL', action: 'UNLOCK_ACCOUNT', text: 'Unlocked account' },
   };
   for (const [name, { set, action, text }] of Object.entries(accountActions)) {
     router.patch(`/users/:id/${name}`, authenticateToken, requireSuperAdmin, async (req: Request, res: Response) => {
@@ -933,7 +937,7 @@ export default function initAuthRoutes(pool: Pool) {
     if (problem) return res.status(400).json({ error: problem });
     try {
       const hash = await bcrypt.hash(newPassword, 12);
-      await pool.query('UPDATE admin_users SET password_hash = $1, password_changed_at = NOW() WHERE id = $2', [hash, req.params.id]);
+      await pool.query('UPDATE admin_users SET password_hash = $1, password_changed_at = NOW(), failed_login_attempts = 0, locked_until = NULL WHERE id = $2', [hash, req.params.id]);
       res.json({ success: true });
     } catch (error) {
       res.status(500).json({ error: 'Internal server error' });

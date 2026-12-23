@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { BookOpen, Check, ClipboardList, KeyRound, Mail, Pencil, Plus, ShieldOff, Trash2, UserX, X } from 'lucide-react';
+import { BookOpen, Check, ClipboardList, KeyRound, LockOpen, Mail, Pencil, Plus, ShieldOff, Trash2, UserX, X } from 'lucide-react';
 import { toast } from '../hooks/useToast';
 import { api } from '../lib/api';
 import { formatDate, formatDateTime, formatName, plural } from '../lib/format';
@@ -18,6 +18,8 @@ interface UserAccount {
   mfa_enabled: boolean;
   approved: boolean;
   last_login: string | null;
+  /** Set only while the account is locked after 5 wrong passwords */
+  locked_until: string | null;
 }
 interface StatusLogEntry {
   id: number;
@@ -105,11 +107,12 @@ function Users() {
                     </span>
                   </Td>
                   <Td className="text-text-2">{ROLES[u.role]?.label ?? u.role}</Td>
-                  <Td>{u.approved ? <StatusPill tone="success">Approved</StatusPill> : <StatusPill tone="warning">Waiting for approval</StatusPill>}</Td>
+                  <Td>{u.locked_until ? <StatusPill tone="danger">Locked until {new Date(u.locked_until).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</StatusPill> : u.approved ? <StatusPill tone="success">Approved</StatusPill> : <StatusPill tone="warning">Waiting for approval</StatusPill>}</Td>
                   <Td className="text-text-2">{u.mfa_enabled ? 'On' : 'Off'}</Td>
                   <Td className="whitespace-nowrap text-text-2">{u.last_login ? formatDate(u.last_login) : 'Never'}</Td>
                   <Td>
                     <span className="flex items-center justify-end gap-1">
+                      {u.locked_until && <Button size="sm" variant="primary" disabled={busy} onClick={() => change(`${u.id}/unlock`, { method: 'PATCH' }, `${nameOf(u)} can sign in again.`)}><LockOpen /> Unlock</Button>}
                       {!u.approved && <Button size="sm" variant="primary" disabled={busy} onClick={() => change(`${u.id}/approve`, { method: 'PATCH' }, `${nameOf(u)} can sign in now.`)}><Check /> Approve</Button>}
                       <KebabMenu size="sm" label={`Actions for ${nameOf(u)}`} items={[
                         { label: 'Set a new password', icon: KeyRound, onSelect: () => setDialog({ kind: 'password', user: u }) },

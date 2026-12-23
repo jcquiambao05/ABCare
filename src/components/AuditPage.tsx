@@ -27,6 +27,13 @@ const ACTIONS: Record<string, { label: string; tone: StatusTone }> = {
   APPOINTMENT_NO_SHOW: { label: 'No-show', tone: 'danger' },
   PROCEDURE_ADDED: { label: 'Procedure added', tone: 'info' },
   CONSENT_SIGNED: { label: 'Consent signed', tone: 'success' },
+  ACCOUNT_LOCKED: { label: 'Account locked', tone: 'danger' },
+  UNLOCK_ACCOUNT: { label: 'Account unlocked', tone: 'success' },
+  APPROVE_ACCOUNT: { label: 'Account approved', tone: 'success' },
+  RESET_MFA: { label: 'Authenticator reset', tone: 'warning' },
+  ENABLE_MFA: { label: 'Authenticator turned on', tone: 'success' },
+  DISABLE_MFA: { label: 'Authenticator turned off', tone: 'warning' },
+  SKIP_MFA: { label: 'Signed in without authenticator', tone: 'warning' },
 };
 const actionOf = (action: string) => ACTIONS[action] ?? { label: action.replace(/_/g, ' ').toLowerCase(), tone: 'neutral' as const };
 

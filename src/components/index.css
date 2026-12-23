@@ -156,6 +156,16 @@ html.font-xlarge { font-size: 18px; --ui-scale: calc(18 / 14); }
   }
 }
 
+/* ── Super Admin ───────────────────────────────────────────────────────────
+   Violet instead of green, so it is clear that this account controls the others. */
+html[data-role="superadmin"] {
+  --accent: #6D28D9;
+  --accent-hover: #5B21B6;
+  --accent-soft: #F5F3FF;
+  --accent-soft-2: #EDE9FE;
+  --accent-text: #5B21B6;
+}
+
 /* ── High Contrast ─────────────────────────────────────────────────────── */
 html[data-theme="high-contrast"] {
   --accent: #FFFF00;

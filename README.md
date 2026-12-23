@@ -66,6 +66,8 @@ New accounts from the signup page cannot sign in until the superadmin approves t
 
 If a user loses the phone, the superadmin selects Reset MFA in the same place. If the superadmin loses the phone, run `bash manage.sh reset-mfa adminabcare@abclinic.local`.
 
+Five wrong passwords lock an account for 15 minutes. The superadmin can select Unlock in the same place. If the superadmin is locked, wait or run `bash manage.sh unlock adminabcare@abclinic.local`.
+
 If email is not set up, password reset codes are written to the app log. Read them with `bash manage.sh logs`.
 
 ## Commands
@@ -84,6 +86,7 @@ If email is not set up, password reset codes are written to the app log. Read th
 | `bash manage.sh backup-setup` | Schedule a daily backup at 2:00 AM. Backups are kept for 7 days |
 | `bash manage.sh restore <file>` | Restore a database or patient files backup |
 | `bash manage.sh reset-mfa <email>` | Remove a lost authenticator from an account |
+| `bash manage.sh unlock <email>` | Unlock an account after 5 wrong passwords |
 | `bash manage.sh security` | Check for secrets before a git push |
 
 Run `bash manage.sh help` for the full list. Backups are saved in `backups/`. They are also copied to a USB drive that has a folder named `ABCBACKUP`.

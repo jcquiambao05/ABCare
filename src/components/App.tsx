@@ -59,6 +59,9 @@ export default function App() {
   // Apply preferences to DOM whenever they change
   useEffect(() => { applyPreferences(preferences); }, [preferences]);
 
+  // The Super Admin has its own accent color, see index.css
+  useEffect(() => { document.documentElement.setAttribute('data-role', role ?? ''); }, [role]);
+
   // Continue the session of this browser, if there is one
   useEffect(() => {
     localStorage.removeItem('mediflow_auth_token'); // earlier versions kept the sign in token here

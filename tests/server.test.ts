@@ -368,3 +368,38 @@ test('skipping the authenticator does not skip approval or the forced password c
   assert.equal(waiting.headers.get('set-cookie'), null);
   assert.equal((await waiting.json() as any).pendingApproval, true);
 });
+
+test('an account locked after 5 wrong passwords can be unlocked by the Super Admin only', async () => {
+  const password = 'Test-Password-1!';
+  await db.pool.query(`INSERT INTO admin_users (id, email, name, password_hash, role, mfa_skipped) VALUES ('temp-7', 'temp7@test.local', 'Temp', $1, 'staff', TRUE)`, [await bcrypt.hash(password, 4)]);
+  // Its own address, so the request limit of the other tests is not used up
+  let address = 1;
+  const login = (pass: string) => post('/api/auth/login', { email: 'temp7@test.local', password: pass }, { 'X-Forwarded-For': `203.0.113.${100 + address++}` });
+  const lock = async () => { for (let i = 0; i < 5; i++) assert.equal((await login('wrong')).status, 401); };
+  const lockOf = async () => (await call(SUPERADMIN, 'GET', '/api/auth/users')).data.find((u: any) => u.id === 'temp-7').locked_until;
+
+  await lock();
+  const refused = await login(password);
+  assert.equal(refused.status, 423);
+  assert.match((await refused.json() as any).error, /ask the Super Admin to unlock/);
+  assert.ok(await lockOf());
+
+  for (const token of [STAFF, DOCTOR]) assert.equal((await call(token, 'PATCH', '/api/auth/users/temp-7/unlock')).status, 403);
+  assert.equal((await call(SUPERADMIN, 'PATCH', '/api/auth/users/temp-7/unlock')).status, 200);
+  assert.equal(await lockOf(), null);
+  assert.equal((await login(password)).status, 200);
+  // Both show on the Audit log page
+  const { data: logs } = await call(SUPERADMIN, 'GET', '/api/audit-logs');
+  assert.deepEqual(logs.filter((l: any) => l.entity_id === 'temp-7').map((l: any) => l.action).sort(), ['ACCOUNT_LOCKED', 'UNLOCK_ACCOUNT']);
+
+  // One mistake after the lock has ended does not lock the account again
+  await lock();
+  await db.pool.query(`UPDATE admin_users SET locked_until = locked_until - interval '1 hour' WHERE id = 'temp-7'`);
+  assert.equal((await login('wrong')).status, 401);
+  assert.equal((await login(password)).status, 200);
+
+  // A new password from the Super Admin also ends the lock
+  await lock();
+  assert.equal((await call(SUPERADMIN, 'PATCH', '/api/auth/users/temp-7/reset-password', { newPassword: 'Test-Password-2!' })).status, 200);
+  assert.equal((await login('Test-Password-2!')).status, 200);
+});

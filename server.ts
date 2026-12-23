@@ -1211,6 +1211,7 @@ async function startServer() {
         'LOGIN', 'LOGOUT',
         'APPOINTMENT_CONFIRMED', 'APPOINTMENT_ATTENDED', 'APPOINTMENT_CANCELLED', 'APPOINTMENT_NO_SHOW',
         'PROCEDURE_ADDED', 'CONSENT_SIGNED',
+        'ACCOUNT_LOCKED', 'UNLOCK_ACCOUNT', 'APPROVE_ACCOUNT', 'RESET_MFA', 'ENABLE_MFA', 'DISABLE_MFA', 'SKIP_MFA',
       ];
       const actionFilter = `action = ANY($${params.length + 1})`;
       query += params.length > 0 ? ` AND ${actionFilter}` : ` WHERE ${actionFilter}`;
