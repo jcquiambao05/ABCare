@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { Vitals } from '../lib/medical';
+import { useChanged, useUnsaved } from '../hooks/useUnsaved';
 import { formatDate, localDay } from '../lib/format';
 import type { ConsultationRecord } from '../types/index';
 import { Tooltip, TOOLTIPS } from './Tooltip';
@@ -38,6 +39,8 @@ export default function ConsultationForm({ record, saving, error, onSave, onCanc
   const [plan, setPlan] = useState(record?.assessment_plan ?? '');
   const [vitals, setVitals] = useState<Partial<Record<keyof Vitals, string>>>(() =>
     Object.fromEntries(VITAL_FIELDS.map(({ key }) => [key, record?.vitals?.[key] != null ? String(record.vitals[key]) : ''])));
+
+  useUnsaved('consultation', useChanged([date, findings, plan, vitals]));
 
   const save = () => {
     const readings = Object.entries(vitals)

@@ -1,8 +1,10 @@
 import { useState, type ReactNode } from 'react';
 import { Pencil, Upload } from 'lucide-react';
+import { useChanged, useUnsaved } from '../hooks/useUnsaved';
 import { api } from '../lib/api';
 import { EMPTY, formatDate, formatPhone, localDay, photoUrl } from '../lib/format';
 import { FAMILY_LABELS, PAST_MEDICAL_LABELS, positiveFindings, readVitals } from '../lib/medical';
+import { askUnsaved } from '../lib/unsaved';
 import type { Patient, PatientMedicalHistory } from '../types/index';
 import type { SavedConsultation } from './ConsultationForm';
 import { ReviewPill, TimelineItem } from './ConsultationTimeline';
@@ -34,6 +36,8 @@ function DetailsForm({ patient, onSaved, onCancel }: { patient: Patient; onSaved
   const [photo, setPhoto] = useState<{ file: File; preview: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  useUnsaved('details', useChanged([form, photo?.preview]));
 
   const bind = (key: keyof Details) => ({
     value: form[key],
@@ -150,7 +154,7 @@ export default function RecordOverview({ patient, history, consultations, age, c
 
       <Section title="Details" aside={canEdit && !editing && <Button variant="ghost" size="sm" onClick={() => setEditing(true)}><Pencil /> Edit</Button>}>
         {editing && canEdit ? (
-          <DetailsForm patient={patient} onCancel={() => setEditing(false)} onSaved={async () => { await onSaved(); setEditing(false); }} />
+          <DetailsForm patient={patient} onCancel={() => askUnsaved(() => setEditing(false), 'details')} onSaved={async () => { await onSaved(); setEditing(false); }} />
         ) : (
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-13">
             {[

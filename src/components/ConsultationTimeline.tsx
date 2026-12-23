@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { CheckCircle2, Pencil, Plus, Stethoscope, Trash2 } from 'lucide-react';
 import { toast } from '../hooks/useToast';
+import { useUnsaved } from '../hooks/useUnsaved';
 import { api } from '../lib/api';
 import { formatDate } from '../lib/format';
 import { readVitals } from '../lib/medical';
+import { askUnsaved } from '../lib/unsaved';
 import ConsultationForm, { type ConsultationDraft, type SavedConsultation } from './ConsultationForm';
 import { TOOLTIPS } from './Tooltip';
 import { Button, ConfirmDialog, EmptyState, KebabMenu, StatusPill, Textarea } from './ui';
@@ -26,12 +28,17 @@ export function TimelineItem({ record, children }: { record: SavedConsultation; 
 function DoctorNotes({ record }: { record: SavedConsultation }) {
   const [saved, setSaved] = useState(record.doctor_notes ?? '');
   const [status, setStatus] = useState('');
+  const [text, setText] = useState(saved);
+  const [saving, setSaving] = useState(false);
+  useUnsaved('notes', text !== saved && !saving);
   return (
     <Textarea label="Doctor notes" rows={2} defaultValue={saved} className="mt-3"
       hint={status || TOOLTIPS.doctorNotes}
+      onChange={e => setText(e.target.value)}
       onBlur={async e => {
         const notes = e.target.value;
         if (notes === saved) return;
+        setSaving(true);
         try {
           await api(`/api/consultation-records/${record.id}/doctor-notes`, { method: 'PATCH', body: JSON.stringify({ doctor_notes: notes }) });
           setSaved(notes);
@@ -39,7 +46,7 @@ function DoctorNotes({ record }: { record: SavedConsultation }) {
         } catch (err) {
           setStatus('Notes not saved. Click the field, then outside it, to try again.');
           toast.error(`Doctor notes were not saved: ${(err as Error).message}`);
-        }
+        } finally { setSaving(false); }
       }} />
   );
 }
@@ -89,9 +96,9 @@ export default function ConsultationTimeline({ records, patientId, age, role, ad
   return (
     <div className="flex flex-col gap-4">
       {isStaff && !adding && (
-        <Button className="self-start" onClick={() => { setError(''); setEditing(null); onAddingChange(true); }}><Plus /> New consultation</Button>
+        <Button className="self-start" onClick={() => askUnsaved(() => { setError(''); setEditing(null); onAddingChange(true); }, 'consultation')}><Plus /> New consultation</Button>
       )}
-      {adding && isStaff && <ConsultationForm saving={saving} error={error} onSave={create} onCancel={() => onAddingChange(false)} />}
+      {adding && isStaff && <ConsultationForm saving={saving} error={error} onSave={create} onCancel={() => askUnsaved(() => onAddingChange(false), 'consultation')} />}
 
       {!records.length && !adding && (
         <EmptyState icon={Stethoscope} title="No consultations yet" message={isStaff ? 'Save the first one with New consultation.' : undefined} />
@@ -100,7 +107,7 @@ export default function ConsultationTimeline({ records, patientId, age, role, ad
       <ol>
         {records.map(r => editing === r.id ? (
           <li key={r.id} className="pb-5">
-            <ConsultationForm record={r} saving={saving} error={error} onSave={draft => update(r, draft)} onCancel={() => setEditing(null)} />
+            <ConsultationForm record={r} saving={saving} error={error} onSave={draft => update(r, draft)} onCancel={() => askUnsaved(() => setEditing(null), 'consultation')} />
           </li>
         ) : (
           <TimelineItem key={r.id} record={r}>
@@ -113,7 +120,7 @@ export default function ConsultationTimeline({ records, patientId, age, role, ad
               )}
               {isStaff && (
                 <KebabMenu className="ml-auto" size="sm" label={`Actions for the consultation of ${formatDate(r.date)}`} items={[
-                  { label: 'Edit', icon: Pencil, onSelect: () => { setError(''); onAddingChange(false); setEditing(r.id); } },
+                  { label: 'Edit', icon: Pencil, onSelect: () => askUnsaved(() => { setError(''); onAddingChange(false); setEditing(r.id); }, 'consultation') },
                   ...(r.reviewed ? [] : [{
                     label: 'Mark reviewed', icon: CheckCircle2, disabled: saving,
                     onSelect: () => { markReviewed(r); },

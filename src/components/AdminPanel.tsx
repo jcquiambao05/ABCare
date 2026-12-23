@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { BookOpen, Check, ClipboardList, KeyRound, LockOpen, Mail, Pencil, Plus, ShieldOff, Trash2, UserX, X } from 'lucide-react';
 import { toast } from '../hooks/useToast';
+import { useChanged, useUnsaved } from '../hooks/useUnsaved';
 import { api } from '../lib/api';
+import { askUnsaved } from '../lib/unsaved';
 import { formatDate, formatDateTime, formatName, plural } from '../lib/format';
 import { passwordError } from '../lib/signInRules';
 import ArchivedPatients from './ArchivedPatients';
@@ -237,6 +239,8 @@ function FaqEntries() {
   const { busy, run } = useAction();
   const [form, setForm] = useState<Omit<FaqEntry, 'id'> & { id?: string } | null>(null);
   const [deleting, setDeleting] = useState<FaqEntry | null>(null);
+  useUnsaved('faq', useChanged(form));
+  const closeForm = () => askUnsaved(() => setForm(null), 'faq');
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
@@ -270,8 +274,8 @@ function FaqEntries() {
           )}
       </Card>
       {form && (
-        <Modal title={form.id ? 'Edit question' : 'Add question'} onClose={() => setForm(null)}
-          footer={<><Button onClick={() => setForm(null)}>Cancel</Button><Button type="submit" form="faq-form" variant="primary" disabled={busy}>Save</Button></>}>
+        <Modal title={form.id ? 'Edit question' : 'Add question'} onClose={closeForm}
+          footer={<><Button onClick={closeForm}>Cancel</Button><Button type="submit" form="faq-form" variant="primary" disabled={busy}>Save</Button></>}>
           <form id="faq-form" onSubmit={save} className="flex flex-col gap-4">
             <Input data-autofocus required label="Category" placeholder="Queue, Appointments, Patient records" value={form.category} onChange={e => setForm({ ...form, category: e.target.value })} />
             <Input required label="Question" value={form.question} onChange={e => setForm({ ...form, question: e.target.value })} />

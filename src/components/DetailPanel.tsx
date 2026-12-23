@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { ageOf, formatDate, photoUrl } from '../lib/format';
 import { PAST_MEDICAL_LABELS, positiveFindings } from '../lib/medical';
 import { patientRecordHtml, printPage, procedureName, type PrintOptions } from '../lib/printRecord';
+import { askUnsaved } from '../lib/unsaved';
 import type { ChartImage, Patient, PatientMedicalHistory, Procedure } from '../types/index';
 import AppointmentModal from './AppointmentModal';
 import type { SavedConsultation } from './ConsultationForm';
@@ -189,7 +190,7 @@ export default function DetailPanel({ patient, role, onClose, onRefresh, isExpan
                 {isExpanded ? <Minimize2 /> : <Maximize2 />}
               </IconButton>
             )}
-            <IconButton label="Close record" size="sm" onClick={onClose}><X /></IconButton>
+            <IconButton label="Close record" size="sm" onClick={() => askUnsaved(onClose)}><X /></IconButton>
           </div>
         </div>
 

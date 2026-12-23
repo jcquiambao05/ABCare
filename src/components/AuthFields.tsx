@@ -60,7 +60,7 @@ export function PasswordChecklist({ value }: { value: string }) {
 export function AuthenticatorKey({ qrCode, manualKey }: { qrCode: string; manualKey: string }) {
   return (
     <div className="flex flex-col items-center gap-4 rounded-card border border-border p-4">
-      {/* The white edge keeps the code scannable in High Contrast */}
+      {/* The white edge keeps the code scannable in Dark */}
       <img src={qrCode} alt="QR code for the authenticator app" className="size-44 bg-white p-1" />
       <div className="w-full rounded-control bg-muted-bg px-3 py-2">
         <p className="text-12 text-text-muted">Can't scan? Enter this key manually:</p>

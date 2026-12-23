@@ -2,9 +2,9 @@ import { createContext, useContext } from 'react';
 
 export interface Preferences {
   fontSize: 'normal' | 'large' | 'xlarge';
-  theme: 'light' | 'high-contrast';
+  theme: 'light' | 'dark';
   sidebarCompact: boolean;
-  defaultTab: 'directory' | 'queue' | 'dashboard';
+  defaultTab: 'directory' | 'queue' | 'calendar' | 'dashboard';
 }
 
 export const defaultPreferences: Preferences = {
@@ -22,6 +22,9 @@ export function getSmartDefaults(role: string | null): Partial<Preferences> {
   return { defaultTab: 'directory' }; // Staff land on directory
 }
 
+/** Accounts that saved the removed High contrast theme get Dark */
+export const shownTheme = (saved: string): Preferences['theme'] => (saved === 'dark' || saved === 'high-contrast' ? 'dark' : 'light');
+
 export function applyPreferences(prefs: Preferences) {
   const html = document.documentElement;
 
@@ -29,8 +32,7 @@ export function applyPreferences(prefs: Preferences) {
   html.classList.remove('font-normal', 'font-large', 'font-xlarge');
   html.classList.add(`font-${prefs.fontSize}`);
 
-  // Accounts that saved the removed Dark or System theme get Light
-  html.setAttribute('data-theme', prefs.theme === 'high-contrast' ? 'high-contrast' : 'light');
+  html.setAttribute('data-theme', shownTheme(prefs.theme));
 }
 
 export interface PreferencesContextValue {

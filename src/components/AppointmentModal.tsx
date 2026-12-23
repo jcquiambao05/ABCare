@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Search } from 'lucide-react';
+import { useChanged, useUnsaved } from '../hooks/useUnsaved';
 import { api } from '../lib/api';
 import { formatDate, formatTime, localDay, plural } from '../lib/format';
 import { isSunday, type ScheduleBlock } from '../lib/schedule';
 import { searchPatients } from '../lib/search';
+import { askUnsaved } from '../lib/unsaved';
 import ConfirmLink from './ConfirmLink';
 import { Button, DatePicker, Input, Label, Modal, Notice, Select, Spinner, Tabs, Textarea } from './ui';
 
@@ -93,6 +95,10 @@ export default function AppointmentModal({ patientId, patientName, defaultDate, 
     return () => { current = false; };
   }, [doctorId, form.date]);
 
+  // The other fields are choices, quick to select again
+  useUnsaved('appointment', useChanged(booked || confirmLink ? null : [form.title, form.notes]));
+  const close = () => askUnsaved(onClose, 'appointment');
+
   const set = (patch: Partial<typeof form>) => {
     setForm(f => ({ ...f, ...patch }));
     setErrors(e => Object.fromEntries(Object.entries(e).filter(([key]) => !(key in patch))));
@@ -158,9 +164,9 @@ export default function AppointmentModal({ patientId, patientName, defaultDate, 
   );
 
   return (
-    <Modal title="Book appointment" description={patientId ? patientName : undefined} onClose={onClose}
+    <Modal title="Book appointment" description={patientId ? patientName : undefined} onClose={close}
       footer={<>
-        <Button onClick={onClose} disabled={saving}>Cancel</Button>
+        <Button onClick={close} disabled={saving}>Cancel</Button>
         <Button variant="primary" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Book appointment'}</Button>
       </>}>
       <div className="flex flex-col gap-4">

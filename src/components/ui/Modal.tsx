@@ -22,7 +22,7 @@ export function Modal({ title, description, onClose, footer, size = 'md', role =
   const id = useId();
 
   return createPortal(
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[rgba(15,23,42,.4)] p-4"
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-(--overlay) p-4"
       onKeyDown={onKeyDown}
       onMouseDown={e => { if (closeOnBackdrop && e.target === e.currentTarget) onClose(); }}>
       <div ref={panelRef} role={role} aria-modal="true" tabIndex={-1}

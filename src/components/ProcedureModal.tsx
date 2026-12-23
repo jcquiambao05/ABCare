@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Bone, Brain, Eye, Heart, MessageSquare, Pill, Plus, Search, Stethoscope, Syringe, type LucideIcon } from 'lucide-react';
 import { toast } from '../hooks/useToast';
+import { useChanged, useUnsaved } from '../hooks/useUnsaved';
 import { api } from '../lib/api';
+import { askUnsaved } from '../lib/unsaved';
 import ESignatureCanvas from './ESignatureCanvas';
 import { Button, Input, Modal, Notice, Textarea } from './ui';
 
@@ -31,8 +33,11 @@ export default function ProcedureModal({ patientId, role, onClose, onSaved }: {
   const [description, setDescription] = useState('');
   const [notes, setNotes] = useState('');
   const [signature, setSignature] = useState<string | null>(null);
+  const [drawn, setDrawn] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  useUnsaved('procedure', useChanged([description, notes, drawn]));
 
   const query = search.trim();
   const shown = TYPES.filter(t => t.label.toLowerCase().includes(query.toLowerCase()));
@@ -67,12 +72,12 @@ export default function ProcedureModal({ patientId, role, onClose, onSaved }: {
     + 'transition-colors duration-150 ease-out hover:border-accent hover:bg-accent-soft';
 
   return (
-    <Modal title={step === 'select' ? 'New procedure' : label} description={STEPS[step]} onClose={onClose}
+    <Modal title={step === 'select' ? 'New procedure' : label} description={STEPS[step]} onClose={() => askUnsaved(onClose, 'procedure')}
       footer={step === 'consent' ? <>
         <Button onClick={() => setStep('select')}>Back</Button>
         <Button variant="primary" onClick={() => setStep('sign')}>Continue to signature</Button>
       </> : step === 'sign' ? <>
-        <Button onClick={() => { setSignature(null); setStep('consent'); }} disabled={saving}>Back</Button>
+        <Button onClick={() => { setSignature(null); setDrawn(false); setStep('consent'); }} disabled={saving}>Back</Button>
         <Button variant="primary" onClick={save} disabled={!signature || saving}>{saving ? 'Saving…' : 'Save procedure'}</Button>
       </> : undefined}>
 
@@ -120,7 +125,7 @@ export default function ProcedureModal({ patientId, role, onClose, onSaved }: {
         <div className="flex flex-col gap-3">
           {error && <Notice tone="danger">{error}</Notice>}
           <p className="text-13 font-medium">Patient or guardian signature</p>
-          <ESignatureCanvas onConfirm={setSignature} onReset={() => setSignature(null)} />
+          <ESignatureCanvas onConfirm={setSignature} onReset={() => { setSignature(null); setDrawn(false); }} onDraw={() => setDrawn(true)} />
         </div>
       )}
     </Modal>

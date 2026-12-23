@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Pencil } from 'lucide-react';
+import { useChanged, useUnsaved } from '../hooks/useUnsaved';
 import { api } from '../lib/api';
 import { photoUrl } from '../lib/format';
 import { FAMILY_LABELS, PAST_MEDICAL_LABELS, positiveFindings, SOCIAL_LABELS } from '../lib/medical';
+import { askUnsaved } from '../lib/unsaved';
 import type { PatientMedicalHistory } from '../types/index';
 import HistoryFields, { historyForm, type HistoryForm } from './HistoryFields';
 import { Button, Notice } from './ui';
@@ -17,6 +19,8 @@ export default function RecordHistory({ patientId, history, canEdit, onSaved }: 
   const [draft, setDraft] = useState<HistoryForm | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  useUnsaved('history', useChanged(draft));
 
   const save = async () => {
     setSaving(true); setError('');
@@ -33,7 +37,7 @@ export default function RecordHistory({ patientId, history, canEdit, onSaved }: 
       {error && <Notice tone="danger">{error}</Notice>}
       <HistoryFields value={draft} onChange={setDraft} />
       <div className="flex justify-end gap-2">
-        <Button onClick={() => { setDraft(null); setError(''); }} disabled={saving}>Cancel</Button>
+        <Button onClick={() => askUnsaved(() => { setDraft(null); setError(''); }, 'history')} disabled={saving}>Cancel</Button>
         <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Saving…' : 'Save history'}</Button>
       </div>
     </form>

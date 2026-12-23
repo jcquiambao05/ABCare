@@ -7,12 +7,14 @@ import LogoMark from './LogoMark';
 import PatientsPage from './PatientsPage';
 import LoginTransition from './LoginTransition';
 import ToastContainer from './ToastContainer';
+import UnsavedDialog from './UnsavedDialog';
 import LazyBoundary from './LazyBoundary';
 import IdleSignOut from './IdleSignOut';
 import { toast } from '../hooks/useToast';
 import { useTodayQueue } from '../hooks/useTodayQueue';
 import { api } from '../lib/api';
 import { currentIdleState, currentSession, endSession, signOutIdle, startSession } from '../lib/idle';
+import { askUnsaved } from '../lib/unsaved';
 import type { Patient } from '../types/index';
 import {
   PreferencesContext,
@@ -96,12 +98,16 @@ export default function App() {
     const updated = { ...preferences, ...patch };
     setPreferences(updated);
     try {
-      await fetch('/api/auth/preferences', {
+      const res = await fetch('/api/auth/preferences', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ preferences: updated }),
       });
-    } catch { /* preference save failure is non-critical */ }
+      if (!res.ok) throw new Error();
+    } catch {
+      setPreferences(preferences);
+      toast.error('The setting was not saved. Try again.');
+    }
   }, [preferences]);
 
   // The answer of the last sign in step
@@ -172,8 +178,11 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [session, openSearch]);
 
-  const openPage = (tab: string) => { setActiveTab(tab); setSelectedId(null); setIsExpanded(false); };
-  const openPatient = (id: string) => { setActiveTab('directory'); setSelectedId(id); setIsExpanded(false); };
+  const openPage = (tab: string) => askUnsaved(() => { setActiveTab(tab); setSelectedId(null); setIsExpanded(false); });
+  const openPatient = (id: string) => {
+    if (activeTab === 'directory' && id === selectedId) return; // already open
+    askUnsaved(() => { setActiveTab('directory'); setSelectedId(id); setIsExpanded(false); });
+  };
 
   if (isLoading) return (
     <div role="status" className="flex min-h-screen flex-col items-center justify-center gap-3 bg-bg">
@@ -210,7 +219,7 @@ export default function App() {
         <Sidebar
           activeTab={activeTab}
           setActiveTab={openPage}
-          onLogout={handleLogout}
+          onLogout={() => askUnsaved(handleLogout)}
           role={role}
           displayName={displayName}
           sidebarCompact={preferences.sidebarCompact}
@@ -227,7 +236,7 @@ export default function App() {
               {/* Only hidden while the record is expanded, so its filters and page stay */}
               <div className={isExpanded && selectedPatient ? 'hidden' : 'contents'}>
                 <PatientsPage role={role} patients={patients} queue={queue} loading={patientsLoading} failed={patientsFailed}
-                  selectedId={selectedId} onSelect={p => setSelectedId(p.id)} onAdd={() => setIsAddingPatient(true)} onRefresh={fetchPatients} />
+                  selectedId={selectedId} onSelect={p => { if (p.id !== selectedId) askUnsaved(() => setSelectedId(p.id)); }} onAdd={() => setIsAddingPatient(true)} onRefresh={fetchPatients} />
               </div>
               {selectedPatient && (
                 // Beside the table on wide screens, over it on small ones
@@ -273,6 +282,7 @@ export default function App() {
           <LazyBoundary><AdminPanel onPatientsChanged={fetchPatients} onClose={() => setShowAdminPanel(false)} /></LazyBoundary>
         )}
 
+        <UnsavedDialog />
         <IdleSignOut session={session} />
 
         {/* Global toast notifications */}

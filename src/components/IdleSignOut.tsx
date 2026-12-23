@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button, Modal } from './ui';
 import { currentIdleState, currentSession, recordActivity, signOutIdle } from '../lib/idle';
+import { clearUnsaved } from '../lib/unsaved';
 
 const ACTIVITY_EVENTS = ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'];
 
@@ -17,7 +18,7 @@ export default function IdleSignOut({ session }: { session: string }) {
       const { status, secondsLeft } = currentIdleState();
       if (status === 'expired') { leaving = true; signOutIdle(); return null; }
       // Another tab signed out, or another person signed in there
-      if (currentSession() !== session) { leaving = true; window.location.reload(); return null; }
+      if (currentSession() !== session) { leaving = true; clearUnsaved(); window.location.reload(); return null; }
       setSecondsLeft(status === 'warning' ? secondsLeft : null);
       return status;
     };

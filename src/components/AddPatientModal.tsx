@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Camera, Upload } from 'lucide-react';
 import { toast } from '../hooks/useToast';
+import { useChanged, useUnsaved } from '../hooks/useUnsaved';
 import { api } from '../lib/api';
+import { askUnsaved } from '../lib/unsaved';
 import { calcAge, formatPhone, localDay } from '../lib/format';
 import type { Patient } from '../types/index';
 import ESignatureCanvas from './ESignatureCanvas';
@@ -36,6 +38,9 @@ export default function AddPatientModal({ onClose, onSaved, onOpenExisting, init
     value: form[key],
     onChange: (e: { target: { value: string } }) => setForm(f => ({ ...f, [key]: e.target.value })),
   });
+
+  useUnsaved('patient', useChanged([form, history, photo?.preview, medicationPhoto?.name, signature]));
+  const close = () => askUnsaved(onClose, 'patient');
 
   // Same full name, or same contact number
   const findDuplicate = async (): Promise<Patient | null> => {
@@ -77,9 +82,9 @@ export default function AddPatientModal({ onClose, onSaved, onOpenExisting, init
   };
 
   return (
-    <Modal size="lg" title="New patient" onClose={onClose}
+    <Modal size="lg" title="New patient" onClose={close}
       footer={<>
-        <Button onClick={onClose} disabled={saving}>Cancel</Button>
+        <Button onClick={close} disabled={saving}>Cancel</Button>
         <Button variant="primary" disabled={saving} onClick={() => save(false)}>{saving ? 'Saving…' : 'Add patient'}</Button>
       </>}>
       <Tabs variant="underline" label="New patient sections" value={tab} onChange={setTab} className="mb-4"
@@ -87,7 +92,7 @@ export default function AddPatientModal({ onClose, onSaved, onOpenExisting, init
       <div className="@container flex flex-col gap-4">
         {error && <Notice tone="danger">{error}</Notice>}
         {duplicate && (
-          <Notice tone="warning" action={<span className="flex flex-wrap gap-2"><Button size="sm" disabled={saving} onClick={() => { onClose(); onOpenExisting(duplicate); }}>Open existing record</Button><Button size="sm" disabled={saving} onClick={() => save(true)}>Save anyway</Button></span>}>
+          <Notice tone="warning" action={<span className="flex flex-wrap gap-2"><Button size="sm" disabled={saving} onClick={() => askUnsaved(() => { onClose(); onOpenExisting(duplicate); })}>Open existing record</Button><Button size="sm" disabled={saving} onClick={() => save(true)}>Save anyway</Button></span>}>
             <strong className="font-semibold">Possible duplicate.</strong> {duplicate.full_name}
             {duplicate.contact_number && ` (${formatPhone(duplicate.contact_number)})`} already has a record. Check that this is a different person.
           </Notice>

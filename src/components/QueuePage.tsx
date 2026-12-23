@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import { formatName, formatTime, localDay, photoUrl, plural } from '../lib/format';
 import { QUEUE_STATUS, waitTime } from '../lib/queue';
 import { searchPatients } from '../lib/search';
+import { askUnsaved } from '../lib/unsaved';
 import type { Patient, QueueEntry } from '../types/index';
 import AddPatientModal from './AddPatientModal';
 import AppointmentModal from './AppointmentModal';
@@ -254,7 +255,7 @@ export default function QueuePage({ role, onQueueChanged, onPatientsChanged }: {
       )}
 
       {record && (
-        <Drawer wide label={`Record of ${record.full_name}`} onClose={() => setRecord(null)}>
+        <Drawer wide label={`Record of ${record.full_name}`} onClose={() => askUnsaved(() => setRecord(null))}>
           <DetailPanel key={record.id} patient={record} role={role} onClose={() => setRecord(null)} onRefresh={() => { load(); onPatientsChanged(); }} />
         </Drawer>
       )}

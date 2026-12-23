@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Pencil, Pill, Plus, Printer, Trash2 } from 'lucide-react';
 import { toast } from '../hooks/useToast';
+import { useChanged, useUnsaved } from '../hooks/useUnsaved';
 import { api } from '../lib/api';
 import { formatDate, localDay, photoUrl } from '../lib/format';
 import { prescriptionHtml, type PrintedPatient } from '../lib/printPrescription';
 import { printPage } from '../lib/printRecord';
+import { askUnsaved } from '../lib/unsaved';
 import type { Prescription } from '../types/index';
 import { Button, ConfirmDialog, EmptyState, Input, KebabMenu, LoadError, Notice, RowsSkeleton } from './ui';
 
@@ -24,6 +26,8 @@ function PrescriptionForm({ initial, allergy, onSave, onCancel }: {
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState<string | null>(null);
   const bind = (key: keyof Form) => ({ value: form[key], onChange: (e: { target: { value: string } }) => setForm(f => ({ ...f, [key]: e.target.value })) });
+
+  useUnsaved('prescription', useChanged(form));
 
   const save = async (allergyConfirmed = false) => {
     const trimmed = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v.trim()])) as Form;
@@ -119,18 +123,18 @@ export default function PrescriptionSection({ patient, allergy, role }: { patien
     <div className="flex flex-col gap-4">
       {!adding && (canEdit || latest) && (
         <div className="flex flex-wrap gap-2">
-          {canEdit && <Button onClick={() => { setEditing(null); setAdding(true); }}><Plus /> New prescription</Button>}
+          {canEdit && <Button onClick={() => askUnsaved(() => { setEditing(null); setAdding(true); }, 'prescription')}><Plus /> New prescription</Button>}
           {latest && <Button onClick={() => print(latest)}><Printer /> Print prescription{localDay(latest.created_at) !== localDay() && ` of ${formatDate(latest.created_at)}`}</Button>}
         </div>
       )}
-      {adding && <PrescriptionForm allergy={allergy} onSave={create} onCancel={() => setAdding(false)} />}
+      {adding && <PrescriptionForm allergy={allergy} onSave={create} onCancel={() => askUnsaved(() => setAdding(false), 'prescription')} />}
       {failed ? <LoadError what="prescriptions" onRetry={load} />
         : !prescriptions ? <RowsSkeleton rows={3} />
         : !prescriptions.length ? !adding && <EmptyState icon={Pill} title="No prescriptions yet" message={canEdit ? undefined : 'The doctor adds prescriptions here.'} />
         : (
           <ul>
             {prescriptions.map(rx => editing === rx.id ? (
-              <li key={rx.id} className="py-3"><PrescriptionForm initial={rx} allergy={allergy} onSave={(form, confirmed) => update(rx.id, form, confirmed)} onCancel={() => setEditing(null)} /></li>
+              <li key={rx.id} className="py-3"><PrescriptionForm initial={rx} allergy={allergy} onSave={(form, confirmed) => update(rx.id, form, confirmed)} onCancel={() => askUnsaved(() => setEditing(null), 'prescription')} /></li>
             ) : (
               <li key={rx.id} className="flex items-start gap-3 border-b border-border-subtle py-3 last:border-b-0">
                 <div className="min-w-0 flex-1">
@@ -143,7 +147,7 @@ export default function PrescriptionSection({ patient, allergy, role }: { patien
                   <KebabMenu size="sm" label={`Actions for ${rx.medication_name || 'prescription'}`} items={[
                     ...(rx.medication_name ? [{ label: "Print this day's prescription", icon: Printer, onSelect: () => print(rx) }] : []),
                     ...(canEdit ? [
-                      { label: 'Edit', icon: Pencil, onSelect: () => { setAdding(false); setEditing(rx.id); } },
+                      { label: 'Edit', icon: Pencil, onSelect: () => askUnsaved(() => { setAdding(false); setEditing(rx.id); }, 'prescription') },
                       { label: 'Delete', icon: Trash2, danger: true, onSelect: () => setDeleting(rx) },
                     ] : []),
                   ]} />

@@ -1,7 +1,9 @@
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
 import { toast } from '../hooks/useToast';
-import { usePreferences, type Preferences } from '../hooks/usePreferences';
+import { useChanged, useUnsaved } from '../hooks/useUnsaved';
+import { shownTheme, usePreferences, type Preferences } from '../hooks/usePreferences';
 import { passwordError } from '../lib/signInRules';
+import { askUnsaved } from '../lib/unsaved';
 import { AuthenticatorKey, CodeInput, PasswordChecklist, PasswordInput } from './AuthFields';
 import { Button, Drawer, Input, Notice, Toggle } from './ui';
 
@@ -25,7 +27,7 @@ function Choice<T extends string>({ label, value, onChange, items }: {
   return (
     <fieldset>
       <legend className="mb-1.5 text-13 font-medium">{label}</legend>
-      <div className="flex gap-2">
+      <div className={items.length > 3 ? 'grid grid-cols-2 gap-2' : 'flex gap-2'}>
         {items.map(i => (
           <label key={i.id} className={`flex h-9 flex-1 cursor-pointer items-center justify-center whitespace-nowrap rounded-control border px-2 text-13 font-medium transition-colors duration-150 ease-out
             has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent
@@ -122,6 +124,9 @@ export default function SettingsPanel({ onClose, displayName, onNameChanged }: {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
+  useUnsaved('settings', !!(name.trim() && name.trim() !== (displayName ?? '')) || !!(current || next || repeat));
+  const close = () => askUnsaved(onClose, 'settings');
+
   const saveName = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true); setNameError('');
@@ -147,12 +152,12 @@ export default function SettingsPanel({ onClose, displayName, onNameChanged }: {
   };
 
   return (
-    <Drawer title="Settings" onClose={onClose} footer={<p className="text-12 text-text-muted">Appearance and start page are saved at once, for your account only.</p>}>
+    <Drawer title="Settings" onClose={close} footer={<p className="text-12 text-text-muted">Appearance and start page are saved at once, for your account only.</p>}>
       <Section title="Appearance">
         <Choice label="Text size" value={preferences.fontSize} onChange={fontSize => set({ fontSize })}
           items={[{ id: 'normal', label: 'Normal' }, { id: 'large', label: 'Large' }, { id: 'xlarge', label: 'Extra large' }]} />
-        <Choice label="Theme" value={preferences.theme === 'high-contrast' ? 'high-contrast' : 'light'} onChange={theme => set({ theme })}
-          items={[{ id: 'light', label: 'Light' }, { id: 'high-contrast', label: 'High contrast' }]} />
+        <Choice label="Theme" value={shownTheme(preferences.theme)} onChange={theme => set({ theme })}
+          items={[{ id: 'light', label: 'Light' }, { id: 'dark', label: 'Dark' }]} />
         <div className="flex items-center justify-between gap-3">
           <span className="text-13 font-medium">Compact sidebar<span className="block text-12 font-normal text-text-muted">Shows the icons only</span></span>
           <Toggle label="Compact sidebar" checked={preferences.sidebarCompact} onChange={sidebarCompact => set({ sidebarCompact })} />
@@ -161,7 +166,7 @@ export default function SettingsPanel({ onClose, displayName, onNameChanged }: {
 
       <Section title="Start page">
         <Choice label="Page that opens after sign in" value={preferences.defaultTab} onChange={defaultTab => set({ defaultTab })}
-          items={[{ id: 'directory', label: 'Patients' }, { id: 'queue', label: 'Queue' }, { id: 'dashboard', label: 'Dashboard' }]} />
+          items={[{ id: 'directory', label: 'Patients' }, { id: 'queue', label: 'Queue' }, { id: 'calendar', label: 'Appointments' }, { id: 'dashboard', label: 'Dashboard' }]} />
       </Section>
 
       <Section title="Your name">

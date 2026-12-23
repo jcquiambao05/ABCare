@@ -16,7 +16,7 @@ export function Drawer({ title, label, onClose, footer, wide = false, children }
 }) {
   const { panelRef, onKeyDown } = useDialog(onClose);
   return createPortal(
-    <div className="fixed inset-0 z-[100] flex justify-end bg-[rgba(15,23,42,.4)]" onKeyDown={onKeyDown}
+    <div className="fixed inset-0 z-[100] flex justify-end bg-(--overlay)" onKeyDown={onKeyDown}
       onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
       <div ref={panelRef} role="dialog" aria-modal="true" tabIndex={-1} aria-label={typeof title === 'string' ? title : label}
         className={`slide-in flex h-full w-full flex-col border-l border-border bg-surface text-14 text-text shadow-pop outline-none

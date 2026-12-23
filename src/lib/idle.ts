@@ -1,3 +1,5 @@
+import { clearUnsaved } from './unsaved.js';
+
 /** Automatic sign out. The last activity time is in local storage, so all open tabs share it. */
 const SESSION_KEY = 'abccare_session';
 const ACTIVITY_KEY = 'abccare_last_activity';
@@ -29,6 +31,7 @@ export function startSession(userId: string) {
 }
 
 export function endSession() {
+  clearUnsaved();
   localStorage.removeItem(SESSION_KEY);
   fetch('/api/auth/logout', { method: 'POST', keepalive: true }).catch(() => { /* the cookie expires with the session */ });
 }
