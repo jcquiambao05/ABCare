@@ -76,11 +76,22 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
   // Back from Google: continue with the authenticator code, or show the error
   useEffect(() => {
     const urlParams = new URLSearchParams(window.location.search);
-    const [, step, stageToken] = /^#(mfa|mfa-setup)=(.+)$/.exec(window.location.hash) ?? [];
+    const [, step, stageToken] = /^#(mfa|mfa-setup|mfa-skip)=(.+)$/.exec(window.location.hash) ?? [];
     const oauthError = urlParams.get('error');
 
     if (stageToken) {
       window.history.replaceState({}, document.title, '/');
+      // This user chose before to sign in without an authenticator
+      if (step === 'mfa-skip') {
+        fetch('/api/auth/skip-mfa', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ setupToken: stageToken }) })
+          .then(async res => {
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error);
+            onLoginSuccess(data);
+          })
+          .catch(() => setError('Google sign-in failed. Please try again or use email/password.'));
+        return;
+      }
       setTempToken(stageToken);
       setMode(step as 'mfa' | 'mfa-setup');
     } else if (oauthError) {
@@ -130,6 +141,8 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
       if (data.requiresMFA) {
         setTempToken(data.tempToken);
         setMode('mfa');
+      } else if (!data.requiresMFASetup) {
+        onLoginSuccess(data);
       } else {
         setTempToken(data.setupToken);
         setMode('mfa-setup');

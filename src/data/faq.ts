@@ -122,7 +122,7 @@ export const FAQ_DATA: FaqCategory[] = [
       },
       {
         q: 'What is the authenticator code?',
-        a: 'It is a second sign in step with a 6-digit code from an authenticator app such as Google Authenticator. Every account needs it. If you lost your phone, ask the Super Admin to reset your authenticator.',
+        a: 'It is a second sign in step with a 6-digit code from an authenticator app such as Google Authenticator. It is optional. You choose at your first sign in, and you can turn it on or off later in Settings, under Authenticator app. If you lost your phone, ask the Super Admin to reset your authenticator.',
       },
       {
         q: 'How many accounts can be created?',

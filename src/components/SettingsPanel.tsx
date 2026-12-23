@@ -1,8 +1,8 @@
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
 import { toast } from '../hooks/useToast';
 import { usePreferences, type Preferences } from '../hooks/usePreferences';
 import { passwordError } from '../lib/signInRules';
-import { PasswordChecklist, PasswordInput } from './AuthFields';
+import { AuthenticatorKey, CodeInput, PasswordChecklist, PasswordInput } from './AuthFields';
 import { Button, Drawer, Input, Notice, Toggle } from './ui';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -39,6 +39,74 @@ function Choice<T extends string>({ label, value, onChange, items }: {
   );
 }
 
+// Not api(): it signs the user out when an answer mentions an invalid value, such as a wrong current password
+const send = async (path: string, method: string, body?: unknown) => {
+  const res = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'The change was not saved.');
+  return data;
+};
+
+/** Turns the authenticator of this account on or off */
+function Authenticator() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [setup, setSetup] = useState<{ qrCode: string; secret: string } | null>(null);
+  const [turningOff, setTurningOff] = useState(false);
+  const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const reset = () => { setSetup(null); setTurningOff(false); setCode(''); setPassword(''); setError(''); };
+
+  const load = () => send('/api/auth/me', 'GET').then(d => setEnabled(!!d.user.mfa_enabled)).catch(() => setError('Could not load this setting. Close Settings and try again.'));
+  useEffect(() => { load(); }, []);
+
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true); setError('');
+    try { await action(); }
+    catch (err) { setError((err as Error).message); }
+    finally { setBusy(false); }
+  };
+  const turnOn = (e: FormEvent) => {
+    e.preventDefault();
+    run(async () => { await send('/api/auth/enable-mfa', 'POST', { mfaCode: code }); reset(); setEnabled(true); toast.success('The authenticator is on.'); });
+  };
+  const turnOff = (e: FormEvent) => {
+    e.preventDefault();
+    run(async () => { await send('/api/auth/disable-mfa', 'POST', { password }); reset(); setEnabled(false); toast.success('The authenticator is off.'); });
+  };
+
+  return (
+    <Section title="Authenticator app">
+      {error && <Notice tone="danger">{error}</Notice>}
+      {enabled !== null && !setup && !turningOff && (
+        <>
+          <p className="text-13 text-text-muted">{enabled
+            ? 'On. You enter a 6-digit code from your phone each time you sign in.'
+            : 'Off. You sign in without a code. Turn it on to protect patient records if someone learns your password.'}</p>
+          <Button className="self-start" disabled={busy} onClick={() => enabled ? setTurningOff(true) : run(async () => setSetup(await send('/api/auth/setup-mfa', 'GET')))}>
+            {enabled ? 'Turn off' : 'Turn on'}
+          </Button>
+        </>
+      )}
+      {setup && (
+        <form onSubmit={turnOn} className="flex flex-col gap-3">
+          <p className="text-13 text-text-muted">Scan the code with Google Authenticator, Authy or Microsoft Authenticator, then enter the 6-digit code it shows.</p>
+          <AuthenticatorKey qrCode={setup.qrCode} manualKey={setup.secret} />
+          <CodeInput label="Verification code" value={code} onChange={setCode} required />
+          <div className="flex gap-2"><Button type="submit" variant="primary" disabled={busy || code.length !== 6}>Turn on</Button><Button disabled={busy} onClick={reset}>Cancel</Button></div>
+        </form>
+      )}
+      {turningOff && (
+        <form onSubmit={turnOff} className="flex flex-col gap-3">
+          <PasswordInput label="Enter your password to turn it off" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} />
+          <div className="flex gap-2"><Button type="submit" variant="primary" disabled={busy || !password}>Turn off</Button><Button disabled={busy} onClick={reset}>Cancel</Button></div>
+        </form>
+      )}
+    </Section>
+  );
+}
+
 export default function SettingsPanel({ onClose, displayName, onNameChanged }: {
   onClose: () => void;
   displayName: string | null;
@@ -53,12 +121,6 @@ export default function SettingsPanel({ onClose, displayName, onNameChanged }: {
   const [repeat, setRepeat] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-
-  // Not api(): it signs the user out when an answer mentions an invalid value, such as a wrong current password
-  const send = async (path: string, method: string, body: unknown) => {
-    const res = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'The change was not saved.');
-  };
 
   const saveName = async (e: FormEvent) => {
     e.preventDefault();
@@ -119,6 +181,8 @@ export default function SettingsPanel({ onClose, displayName, onNameChanged }: {
           <Button type="submit" className="self-start" disabled={busy || !current || !next || !repeat}>Change password</Button>
         </form>
       </Section>
+
+      <Authenticator />
     </Drawer>
   );
 }

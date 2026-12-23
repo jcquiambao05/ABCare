@@ -81,7 +81,7 @@ export default function initAuthRoutes(pool: Pool) {
     }
   };
 
-  // Last step of every sign in, after the authenticator code is accepted
+  // Last step of every sign in, after the authenticator code is accepted or when the user does not use one
   const finishSignIn = async (req: Request, res: Response, user: any) => {
     if (user.password_must_change) {
       return res.json({ mustChangePassword: true, token: signStageToken(user.id, 'change-password', 15 * 60) });
@@ -241,10 +241,11 @@ export default function initAuthRoutes(pool: Pool) {
         return res.status(403).json({ error: 'This account is waiting for approval by the Super Admin.' });
       }
 
-      // The password alone never signs anyone in
+      // The authenticator is optional. Each user chooses at the first sign in.
       if (user.mfa_enabled && user.mfa_secret) {
         return res.json({ requiresMFA: true, tempToken: signStageToken(user.id, 'mfa', 5 * 60) });
       }
+      if (user.mfa_skipped) return await finishSignIn(req, res, user);
       res.json({ requiresMFASetup: true, setupToken: signStageToken(user.id, 'mfa-setup', 15 * 60) });
 
     } catch (error) {
@@ -411,7 +412,7 @@ export default function initAuthRoutes(pool: Pool) {
     try {
       // Get user
       const result = await pool.query(
-        'SELECT email, name FROM admin_users WHERE id = $1',
+        'SELECT email, name, mfa_enabled FROM admin_users WHERE id = $1',
         [userId]
       );
 
@@ -420,11 +421,13 @@ export default function initAuthRoutes(pool: Pool) {
       if (!user) {
         return res.status(404).json({ error: 'User not found' });
       }
+      // Replacing one needs the password, so it must be turned off first
+      if (user.mfa_enabled) return res.status(400).json({ error: 'The authenticator is already on. Turn it off first.' });
 
       // Generate MFA secret
       const secret = speakeasy.generateSecret({
-        name: `ABC Patient Directory (${user.email})`,
-        issuer: 'ABC Patient Directory'
+        name: `ABCare (${user.email})`,
+        issuer: 'ABCare'
       });
 
       // Generate QR code
@@ -459,13 +462,13 @@ export default function initAuthRoutes(pool: Pool) {
     try {
       // Get user with temp secret
       const result = await pool.query(
-        'SELECT mfa_secret_temp FROM admin_users WHERE id = $1',
+        'SELECT mfa_secret_temp, mfa_enabled FROM admin_users WHERE id = $1',
         [userId]
       );
 
       const user = result.rows[0];
 
-      if (!user || !user.mfa_secret_temp) {
+      if (!user || user.mfa_enabled || !user.mfa_secret_temp) {
         return res.status(400).json({ error: 'MFA setup not initiated' });
       }
 
@@ -478,7 +481,7 @@ export default function initAuthRoutes(pool: Pool) {
       });
 
       if (!isValid) {
-        return res.status(401).json({ error: 'Invalid MFA code' });
+        return res.status(401).json({ error: 'Invalid code. Check your authenticator app and try again.' });
       }
 
       // Enable MFA and move temp secret to permanent
@@ -487,6 +490,7 @@ export default function initAuthRoutes(pool: Pool) {
         [userId]
       );
 
+      await logEvent({ id: userId, email: (req as any).user.email }, 'ENABLE_MFA', 'user', userId, `${(req as any).user.email} turned on the authenticator`);
       res.json({ message: 'MFA enabled successfully' });
 
     } catch (error) {
@@ -526,10 +530,11 @@ export default function initAuthRoutes(pool: Pool) {
 
       // Disable MFA
       await pool.query(
-        'UPDATE admin_users SET mfa_enabled = FALSE, mfa_secret = NULL WHERE id = $1',
+        'UPDATE admin_users SET mfa_enabled = FALSE, mfa_secret = NULL, mfa_secret_temp = NULL, mfa_skipped = TRUE WHERE id = $1',
         [userId]
       );
 
+      await logEvent({ id: userId, email: (req as any).user.email }, 'DISABLE_MFA', 'user', userId, `${(req as any).user.email} turned off the authenticator`);
       res.json({ message: 'MFA disabled successfully' });
 
     } catch (error) {
@@ -583,10 +588,10 @@ export default function initAuthRoutes(pool: Pool) {
         return res.redirect('/?error=oauth_failed');
       }
 
-      // Google replaces the password only. The authenticator code is still needed.
+      // Google replaces the password only. An authenticator that is set up is still needed.
       // The part after # stays in the browser and out of server logs.
-      const [step, seconds] = user.mfa_enabled && user.mfa_secret ? ['mfa', 5 * 60] as const : ['mfa-setup', 15 * 60] as const;
-      res.redirect(`/#${step}=${signStageToken(user.id, step, seconds)}`);
+      if (user.mfa_enabled && user.mfa_secret) return res.redirect(`/#mfa=${signStageToken(user.id, 'mfa', 5 * 60)}`);
+      res.redirect(`/#${user.mfa_skipped ? 'mfa-skip' : 'mfa-setup'}=${signStageToken(user.id, 'mfa-setup', 15 * 60)}`);
     })(req, res, next);
   });
 
@@ -823,6 +828,31 @@ export default function initAuthRoutes(pool: Pool) {
     }
   });
 
+  // POST /api/auth/skip-mfa — the user chose to sign in without an authenticator
+  router.post('/skip-mfa', async (req: Request, res: Response) => {
+    const userId = readStageToken(req.body.setupToken, 'mfa-setup');
+    if (!userId) return res.status(401).json({ error: 'Setup expired. Sign in to continue.' });
+
+    try {
+      const { rows: [before] } = await pool.query('SELECT mfa_skipped FROM admin_users WHERE id = $1', [userId]);
+      // Never for an account that has an authenticator: it must give the code
+      const { rows: [user] } = await pool.query(
+        'UPDATE admin_users SET mfa_skipped = TRUE, mfa_secret_temp = NULL WHERE id = $1 AND mfa_enabled IS NOT TRUE RETURNING *',
+        [userId]
+      );
+      if (!user) return res.status(400).json({ error: 'This account uses an authenticator. Sign in again and enter the code.' });
+      if (!before.mfa_skipped) await logEvent(user, 'SKIP_MFA', 'user', user.id, `${user.email} chose to sign in without an authenticator`);
+
+      if (!user.approved) {
+        return res.json({ pendingApproval: true, message: 'Account created. The Super Admin must approve it before you can sign in.' });
+      }
+      await finishSignIn(req, res, user);
+    } catch (error) {
+      console.error('Skip MFA error:', error);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  });
+
   // PATCH /api/auth/display-name — any authenticated user can update their display name
   router.patch('/display-name', authenticateToken, async (req: Request, res: Response) => {
     const userId = (req as any).user.userId;
@@ -877,10 +907,10 @@ export default function initAuthRoutes(pool: Pool) {
   });
 
   // PATCH /api/auth/users/:id/approve — allow a signup account to sign in
-  // PATCH /api/auth/users/:id/reset-mfa — for a lost phone; the next sign in sets up a new authenticator
+  // PATCH /api/auth/users/:id/reset-mfa — for a lost phone; the next sign in asks again whether to use one
   const accountActions = {
     approve: { set: 'approved = TRUE', action: 'APPROVE_ACCOUNT', text: 'Approved account' },
-    'reset-mfa': { set: 'mfa_enabled = FALSE, mfa_secret = NULL, mfa_secret_temp = NULL', action: 'RESET_MFA', text: 'Reset authenticator for' },
+    'reset-mfa': { set: 'mfa_enabled = FALSE, mfa_secret = NULL, mfa_secret_temp = NULL, mfa_skipped = FALSE', action: 'RESET_MFA', text: 'Reset authenticator for' },
   };
   for (const [name, { set, action, text }] of Object.entries(accountActions)) {
     router.patch(`/users/:id/${name}`, authenticateToken, requireSuperAdmin, async (req: Request, res: Response) => {

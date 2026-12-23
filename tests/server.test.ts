@@ -288,3 +288,83 @@ test('another website cannot send changes as the signed in user', async () => {
   assert.equal((await send('null')).status, 403);
   assert.equal((await send(base)).status, 200);
 });
+
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+test('the consent signature is saved with the new patient', async () => {
+  const signed = await call(STAFF, 'POST', '/api/patients', { full_name: 'Test Signed', signature_data_url: PNG });
+  assert.equal(signed.status, 200);
+  assert.ok(signed.data.privacy_consent_at);
+  const image = await fetch(`${base}/${signed.data.privacy_consent_signature_path}`, { headers: { Cookie: `abccare_session=${STAFF}` } });
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get('content-type'), 'image/png');
+  const { rows } = await db.pool.query(`SELECT 1 FROM audit_logs WHERE action = 'CONSENT_SIGNED' AND entity_id = $1`, [signed.data.id]);
+  assert.equal(rows.length, 1);
+
+  const unsigned = await call(STAFF, 'POST', '/api/patients', { full_name: 'Test Unsigned' });
+  assert.equal(unsigned.status, 200);
+  assert.equal(unsigned.data.privacy_consent_at, null);
+});
+
+test('a signature that is not an image is refused, and nothing is saved', async () => {
+  for (const signature_data_url of ['hello', 'data:image/png;base64,aGVsbG8=', 5]) {
+    assert.equal((await call(STAFF, 'POST', '/api/patients', { full_name: 'Test Refused', signature_data_url })).status, 400);
+    assert.equal((await call(STAFF, 'POST', '/api/procedures', { patient_id: 'p1', procedure_type: 'counseling', signature_data_url })).status, 400);
+  }
+  assert.equal((await db.pool.query(`SELECT 1 FROM patients WHERE full_name = 'Test Refused'`)).rows.length, 0);
+  assert.equal((await call(STAFF, 'POST', '/api/procedures', { patient_id: 'p2', procedure_type: 'counseling', signature_data_url: PNG })).status, 200);
+});
+
+test('the authenticator is optional, and is never skipped once it is on', async () => {
+  const password = 'Test-Password-1!';
+  await db.pool.query(`INSERT INTO admin_users (id, email, name, password_hash, role) VALUES ('temp-5', 'temp5@test.local', 'Temp', $1, 'staff')`, [await bcrypt.hash(password, 4)]);
+  const login = () => post('/api/auth/login', { email: 'temp5@test.local', password });
+  const cookieOf = (res: Response) => ({ Cookie: res.headers.get('set-cookie')!.split(';')[0] });
+
+  // The first sign in asks. The password token opens nothing by itself.
+  const first = await login();
+  assert.equal(first.headers.get('set-cookie'), null);
+  const { requiresMFASetup, setupToken } = await first.json() as any;
+  assert.equal(requiresMFASetup, true);
+  assert.equal((await call(setupToken, 'GET', '/api/patients')).status, 403);
+  assert.equal((await post('/api/auth/skip-mfa', { setupToken: 'wrong' })).status, 401);
+  const skipped = await post('/api/auth/skip-mfa', { setupToken });
+  assert.equal(skipped.status, 200);
+  assert.ok(skipped.headers.get('set-cookie'));
+
+  // Later sign ins do not ask again
+  const session = cookieOf(await login());
+  assert.equal((await fetch(`${base}/api/patients`, { headers: session })).status, 200);
+
+  // Turned on in Settings: the code is needed, and an old setup token cannot skip it
+  const { secret } = await (await fetch(`${base}/api/auth/setup-mfa`, { headers: session })).json() as any;
+  assert.equal((await post('/api/auth/enable-mfa', { mfaCode: speakeasy.totp({ secret, encoding: 'base32' }) }, session)).status, 200);
+  const withCode = await login();
+  assert.equal(withCode.headers.get('set-cookie'), null);
+  assert.equal((await withCode.json() as any).requiresMFA, true);
+  assert.equal((await post('/api/auth/skip-mfa', { setupToken })).status, 400);
+  assert.equal((await fetch(`${base}/api/auth/setup-mfa`, { headers: session })).status, 400);
+
+  // Turning it off needs the password
+  assert.equal((await post('/api/auth/disable-mfa', { password: 'wrong' }, session)).status, 401);
+  assert.equal((await post('/api/auth/disable-mfa', { password }, session)).status, 200);
+  assert.ok((await login()).headers.get('set-cookie'));
+
+  // After a reset by the Super Admin, the next sign in asks again
+  assert.equal((await call(SUPERADMIN, 'PATCH', '/api/auth/users/temp-5/reset-mfa')).status, 200);
+  assert.equal((await (await login()).json() as any).requiresMFASetup, true);
+});
+
+test('skipping the authenticator does not skip approval or the forced password change', async () => {
+  const hash = await bcrypt.hash('Test-Password-1!', 4);
+  await db.pool.query(`INSERT INTO admin_users (id, email, name, password_hash, role, password_must_change) VALUES ('temp-6', 'temp6@test.local', 'Temp', $1, 'staff', TRUE)`, [hash]);
+  const { setupToken } = await (await post('/api/auth/login', { email: 'temp6@test.local', password: 'Test-Password-1!' })).json() as any;
+  const forced = await post('/api/auth/skip-mfa', { setupToken });
+  assert.equal(forced.headers.get('set-cookie'), null);
+  assert.equal((await forced.json() as any).mustChangePassword, true);
+
+  await db.pool.query(`UPDATE admin_users SET approved = FALSE WHERE id = 'temp-6'`);
+  const waiting = await post('/api/auth/skip-mfa', { setupToken });
+  assert.equal(waiting.headers.get('set-cookie'), null);
+  assert.equal((await waiting.json() as any).pendingApproval, true);
+});

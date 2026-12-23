@@ -9,17 +9,18 @@ Reviewed against the source code on 21 December 2026. This is a code review, not
 | No. | Severity | Issue | Location | Fix |
 |-----|----------|-------|----------|-----|
 | 1 | High | No encryption when the app is opened directly on port 3100 | `docker-compose.yml` | Use the Ubuntu server deployment with a domain, which adds HTTPS |
+| 2 | Medium | The authenticator is optional. An account without one is protected by its password only | `src/auth/authRoutes.ts` | Turn it on in Settings, at least for the Super Admin and doctor accounts |
 | 6 | Low | No Content Security Policy | `server.ts` | Add a policy |
 | 7 | Low | Audit records can be changed by anyone with database access | `database/full_schema.sql` | Restrict database permissions |
 
-The first person to sign in to a default account sets its authenticator. Sign in to all three accounts right after installation, before other people can reach the app.
+The first person to sign in to a default account sets its password and its authenticator choice. Sign in to all three accounts right after installation, before other people can reach the app.
 
 ## Resolved since the May 2026 audit
 
 | Issue | Current state |
 |-------|---------------|
 | The sign in token was kept in browser local storage | The token is an httpOnly cookie, which scripts in the page cannot read |
-| Google sign in did not ask for the authenticator code | Google replaces the password only. The code is still needed, and an account without an authenticator must set one up |
+| Google sign in did not ask for the authenticator code | Google replaces the password only. An account with an authenticator still needs the code |
 | Docker opened the app port to the network on the server deployment | The Ubuntu server script sets `APP_BIND` to `127.0.0.1`, so users reach the app only through Nginx |
 | A deleted account kept access for up to 8 hours | Each request checks the account in the database. Deleted accounts lose access at once, and role changes apply at once |
 | Nodemailer version with known vulnerabilities | Updated to version 10.6.11 |
@@ -28,7 +29,7 @@ The first person to sign in to a default account sets its authenticator. Sign in
 | Files in `/uploads` opened without sign in | A signed in session is required. The Nginx rule that blocked photos on the server deployment is removed |
 | Open signup gave staff or doctor access | The superadmin must approve each new account |
 | Default passwords could stay in use | All three default accounts must set a new password. The app also applies this at startup to existing databases |
-| Authenticator could be skipped | Every password sign in needs a code. Accounts without an authenticator must set one up first |
+| Authenticator could be bypassed | An account with an authenticator cannot sign in without the code. Turning it off in Settings needs the password |
 | The token from the password step opened parts of the API | Tokens for unfinished steps are refused by the API |
 | Anyone could set the authenticator of an account by its id | Setup needs a token given after signup or a correct password |
 | Without email settings, password reset codes were shown in the browser | Codes are written only to the app log |

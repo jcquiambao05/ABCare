@@ -22,6 +22,8 @@ export default function AddPatientModal({ onClose, onSaved }: {
   const [history, setHistory] = useState(() => historyForm());
   const [photo, setPhoto] = useState<{ file: File; preview: string } | null>(null);
   const [medicationPhoto, setMedicationPhoto] = useState<File | null>(null);
+  /** 'unconfirmed' after drawing, the image after Confirm signature */
+  const [signature, setSignature] = useState<string | null>(null);
   const [duplicate, setDuplicate] = useState<Patient | null>(null);
   const [nameError, setNameError] = useState('');
   const [error, setError] = useState('');
@@ -52,6 +54,7 @@ export default function AddPatientModal({ onClose, onSaved }: {
 
   const save = async (evenIfDuplicate: boolean) => {
     if (!form.full_name.trim()) { setNameError('Patient name is required.'); setTab('general'); return; }
+    if (signature === 'unconfirmed') { setError('The signature is not confirmed. Click Confirm signature, or Clear to continue without it.'); setTab('consent'); return; }
     setSaving(true); setError('');
     try {
       if (!evenIfDuplicate) {
@@ -59,7 +62,7 @@ export default function AddPatientModal({ onClose, onSaved }: {
         setDuplicate(found);
         if (found) { setSaving(false); return; }
       }
-      const patient: Patient = await api('/api/patients', { method: 'POST', body: JSON.stringify({ ...form, age: form.age ? parseInt(form.age) : null }) });
+      const patient: Patient = await api('/api/patients', { method: 'POST', body: JSON.stringify({ ...form, age: form.age ? parseInt(form.age) : null, signature_data_url: signature }) });
       if (photo) await upload(`/api/patients/${patient.id}/profile-photo`, 'photo', photo.file);
       await api(`/api/patients/${patient.id}/medical-history`, { method: 'POST', body: JSON.stringify(history) });
       if (medicationPhoto) await upload(`/api/patients/${patient.id}/medical-history/image`, 'image', medicationPhoto);
@@ -129,7 +132,7 @@ export default function AddPatientModal({ onClose, onSaved }: {
             <p>By signing below, the patient consents to the collection, use, and storage of their personal and medical information by ABC Clinic for the purpose of providing healthcare services. This information will be kept confidential and will not be shared with third parties without explicit consent, except as required by law.</p>
           </div>
           <p className="mb-2 mt-4 text-13 font-medium">Patient or guardian signature (optional)</p>
-          <ESignatureCanvas onConfirm={() => {}} onReset={() => {}} />
+          <ESignatureCanvas onConfirm={image => { setSignature(image); setError(''); }} onReset={() => { setSignature(null); setError(''); }} onDraw={() => setSignature('unconfirmed')} />
         </div>
       </div>
     </Modal>

@@ -6,7 +6,7 @@ const WIDTH = 400;
 const HEIGHT = 150;
 
 /** White paper and dark ink in every theme, because the image is saved and printed */
-export default function ESignatureCanvas({ onConfirm, onReset }: { onConfirm: (dataUrl: string) => void; onReset: () => void }) {
+export default function ESignatureCanvas({ onConfirm, onReset, onDraw }: { onConfirm: (dataUrl: string) => void; onReset: () => void; onDraw?: () => void }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
   const [state, setState] = useState<'empty' | 'drawn' | 'confirmed'>('empty');
@@ -34,7 +34,7 @@ export default function ESignatureCanvas({ onConfirm, onReset }: { onConfirm: (d
     ctx.lineTo(...position(e));
     ctx.stroke();
     if (state === 'confirmed') onReset(); // a changed signature must be confirmed again
-    if (state !== 'drawn') setState('drawn');
+    if (state !== 'drawn') { setState('drawn'); onDraw?.(); }
   };
 
   const stop = () => { drawing.current = false; };

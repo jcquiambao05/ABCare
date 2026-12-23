@@ -41,6 +41,19 @@ function generateTimestampFilename(ext: string): string {
   return `${date}_${time}_${crypto.randomBytes(8).toString('hex')}.${ext}`;
 }
 
+/** Saves a signature drawn in the browser. Returns its path, or null if it is not a PNG image. */
+function saveSignature(dataUrl: unknown): string | null {
+  const prefix = 'data:image/png;base64,';
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith(prefix)) return null;
+  const image = Buffer.from(dataUrl.slice(prefix.length), 'base64');
+  if (image.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return null;
+  const file = `uploads/signatures/${generateTimestampFilename('png')}`;
+  fs.mkdirSync('uploads/signatures', { recursive: true });
+  fs.writeFileSync(file, image);
+  return file;
+}
+const SIGNATURE_ERROR = 'The signature could not be read. Clear it and sign again.';
+
 function getExt(mimetype: string): string {
   const map: Record<string, string> = {
     'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
@@ -74,6 +87,7 @@ const initDb = async () => {
     console.log("✅ Connected to PostgreSQL/Supabase successfully.");
     // Databases created before this version, including restored backups
     await client.query('ALTER TABLE IF EXISTS admin_users ADD COLUMN IF NOT EXISTS approved BOOLEAN NOT NULL DEFAULT TRUE');
+    await client.query('ALTER TABLE IF EXISTS admin_users ADD COLUMN IF NOT EXISTS mfa_skipped BOOLEAN NOT NULL DEFAULT FALSE');
     const { rows } = await client.query("SELECT to_regclass('admin_users') AS t");
     if (rows[0].t) {
       await client.query(
@@ -337,18 +351,30 @@ async function startServer() {
   });
 
   app.post("/api/patients", authenticateToken, requireRole('staff'), async (req, res) => {
-    const { full_name, age, gender, date_of_birth, civil_status, address, contact_number, occupation, referred_by } = req.body;
+    const { full_name, age, gender, date_of_birth, civil_status, address, contact_number, occupation, referred_by, signature_data_url } = req.body;
     if (!full_name?.trim()) return res.status(400).json({ error: 'full_name is required', field: 'full_name' });
+    let signaturePath: string | null = null;
+    let saved = false;
     try {
+      if (signature_data_url) {
+        signaturePath = saveSignature(signature_data_url);
+        if (!signaturePath) return res.status(400).json({ error: SIGNATURE_ERROR });
+      }
       const r = await pool.query(`
-        INSERT INTO patients (full_name, age, gender, date_of_birth, civil_status, address, contact_number, occupation, referred_by)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *
-      `, [full_name, age||null, gender||null, date_of_birth||null, civil_status||null, address||null, contact_number||null, occupation||null, referred_by||null]);
+        INSERT INTO patients (full_name, age, gender, date_of_birth, civil_status, address, contact_number, occupation, referred_by,
+          privacy_consent_signature_path, privacy_consent_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, CASE WHEN $10::text IS NOT NULL THEN NOW() END) RETURNING *
+      `, [full_name, age||null, gender||null, date_of_birth||null, civil_status||null, address||null, contact_number||null, occupation||null, referred_by||null, signaturePath]);
+      saved = true;
       const patient = r.rows[0];
       await pool.query(`INSERT INTO patient_medical_history (patient_id) VALUES ($1)`, [patient.id]);
       await logAudit(req, 'CREATE', 'patient', patient.id, `Created patient: ${full_name}`);
+      if (signaturePath) await logAudit(req, 'CONSENT_SIGNED', 'patient', patient.id, `Data privacy consent signed for: ${full_name}`);
       res.json(patient);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) {
+      if (signaturePath && !saved) fs.rmSync(signaturePath, { force: true }); // no patient points to it
+      res.status(500).json({ error: (err as Error).message });
+    }
   });
 
   // Get archived patients (superadmin only) — MUST be before /:id to avoid route conflict
@@ -618,11 +644,8 @@ async function startServer() {
     try {
       let signaturePath: string | null = null;
       if (signature_data_url) {
-        const base64 = signature_data_url.replace(/^data:image\/\w+;base64,/, '');
-        const filename = generateTimestampFilename('png');
-        fs.mkdirSync('uploads/signatures', { recursive: true });
-        fs.writeFileSync(`uploads/signatures/${filename}`, Buffer.from(base64, 'base64'));
-        signaturePath = `uploads/signatures/${filename}`;
+        signaturePath = saveSignature(signature_data_url);
+        if (!signaturePath) return res.status(400).json({ error: SIGNATURE_ERROR });
       }
       const r = await pool.query(`
         INSERT INTO procedures (patient_id, procedure_type, custom_type, description, consent_form_data, signature_path)

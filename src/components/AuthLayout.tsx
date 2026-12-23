@@ -13,7 +13,7 @@ const SAMPLE_QUEUE: { name: string; status: string; tone: StatusTone }[] = [
 const POINTS = [
   'Patient records with history, consults and prescriptions',
   'Live queue and appointment booking with SMS reminders',
-  'Role-based access, MFA and a full audit trail',
+  'Role-based access, optional MFA and a full audit trail',
 ];
 
 /** Form on the left, product panel on the right. The panel is hidden on small screens. */
@@ -30,7 +30,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
         </div>
         <footer className="flex items-center gap-4 text-12 text-text-muted">
           <span>© {new Date().getFullYear()} ABCare Clinic</span>
-          <span className="ml-auto flex items-center gap-1.5"><Lock aria-hidden className="size-3.5" />MFA protected</span>
+          <span className="ml-auto flex items-center gap-1.5"><Lock aria-hidden className="size-3.5" />Clinic accounts only</span>
         </footer>
       </main>
 

@@ -9,7 +9,7 @@ Clinic management system for ABC MD Medical Clinic. It manages patient records, 
 | Frontend | React 18, TypeScript, Vite, Tailwind CSS |
 | Backend | Node.js 20, Express, TypeScript |
 | Database | PostgreSQL 15 in Docker, Supabase for local development |
-| Sign in | JWT, TOTP authenticator codes, Google OAuth (optional) |
+| Sign in | JWT, TOTP authenticator codes (optional), Google OAuth (optional) |
 | Email | SMTP through Nodemailer, for password reset codes |
 | AI | Ollama (optional) |
 
@@ -59,7 +59,7 @@ Use a current browser. The page styling needs Chrome 111 or later, or an equival
 
 These passwords are public. Right after installation, sign in to all three accounts. Each first sign in asks for two things:
 
-1. Scan a QR code with an authenticator app, such as Google Authenticator, and enter the 6-digit code. Every later sign in needs a code from that app.
+1. Choose whether to use an authenticator app, such as Google Authenticator. If you use one, scan the QR code and enter the 6-digit code. Every later sign in then needs a code from that app. You can change this later in Settings.
 2. Set a new password of at least 12 characters.
 
 New accounts from the signup page cannot sign in until the superadmin approves them in Admin Panel, User Accounts.

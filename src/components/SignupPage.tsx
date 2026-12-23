@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { ArrowLeft, Check, CheckCircle2, ClipboardList, Lock, Stethoscope, type LucideIcon } from 'lucide-react';
 import AuthLayout, { AuthHeading } from './AuthLayout';
-import { AuthenticatorKey, CodeInput, PasswordChecklist, PasswordInput } from './AuthFields';
+import { PasswordChecklist, PasswordInput } from './AuthFields';
+import MfaSetup from './MfaSetup';
 import { Button, EmptyState, Input, Notice, Skeleton, Spinner } from './ui';
 import { passwordError } from '../lib/signInRules';
 
@@ -16,13 +17,12 @@ interface Availability {
   registration_open: boolean;
 }
 
-// 3 steps: account details → scan QR code → verify code
-type Step = 'form' | 'qr' | 'verify' | 'done';
+// Account details, then the authenticator choice
+type Step = 'form' | 'authenticator' | 'done';
 
 const STEPS: { id: Step; label: string }[] = [
   { id: 'form', label: 'Account' },
-  { id: 'qr', label: 'Scan QR' },
-  { id: 'verify', label: 'Verify' },
+  { id: 'authenticator', label: 'Authenticator' },
 ];
 
 function nameError(value: string): string | null {
@@ -45,13 +45,8 @@ export default function SignupPage({ onBack, onSignupSuccess }: Props) {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
-  // Step 2 — MFA QR
+  // Step 2 — authenticator
   const [setupToken, setSetupToken] = useState('');
-  const [qrCode, setQrCode] = useState('');
-  const [mfaSecret, setMfaSecret] = useState('');
-
-  // Step 3 — verify code
-  const [mfaCode, setMfaCode] = useState('');
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
@@ -91,37 +86,8 @@ export default function SignupPage({ onBack, onSignupSuccess }: Props) {
       const data = await res.json();
       if (!res.ok) { setError(data.error || 'Signup failed'); return; }
 
-      // Account created — now get the QR code for MFA setup
       setSetupToken(data.setupToken);
-      const mfaRes = await fetch('/api/auth/signup-setup-mfa', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ setupToken: data.setupToken }),
-      });
-      const mfaData = await mfaRes.json();
-      if (!mfaRes.ok) { setError(mfaData.error || 'MFA setup failed'); return; }
-
-      setQrCode(mfaData.qrCode);
-      setMfaSecret(mfaData.secret);
-      setStep('qr');
-    } catch { setError('Network error. Please try again.'); }
-    finally { setIsLoading(false); }
-  };
-
-  // ── Step 3: Verify the first TOTP code ─────────────────────────────────
-  const handleVerifyMFA = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setIsLoading(true);
-    try {
-      const res = await fetch('/api/auth/signup-verify-mfa', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ setupToken, mfaCode }),
-      });
-      const data = await res.json();
-      if (!res.ok) { setError(data.error || 'Invalid code'); return; }
-      setStep('done');
+      setStep('authenticator');
     } catch { setError('Network error. Please try again.'); }
     finally { setIsLoading(false); }
   };
@@ -194,29 +160,7 @@ export default function SignupPage({ onBack, onSignupSuccess }: Props) {
           </>
         )}
 
-        {step === 'qr' && (
-          <>
-            <AuthHeading title="Set up your authenticator">
-              Scan the code with Google Authenticator, Authy or Microsoft Authenticator. The app then works without internet.
-            </AuthHeading>
-            {qrCode && <AuthenticatorKey qrCode={qrCode} manualKey={mfaSecret} />}
-            <Button variant="primary" size="lg" onClick={() => setStep('verify')}>I've scanned it</Button>
-          </>
-        )}
-
-        {step === 'verify' && (
-          <>
-            <AuthHeading title="Verify your code">Enter the 6-digit code from your authenticator app to confirm it works.</AuthHeading>
-            {error && <Notice tone="danger">{error}</Notice>}
-            <form onSubmit={handleVerifyMFA} className="flex flex-col gap-5">
-              <CodeInput label="Verification code" value={mfaCode} onChange={setMfaCode} required autoFocus />
-              <Button type="submit" variant="primary" size="lg" disabled={isLoading || mfaCode.length !== 6}>
-                {isLoading ? <><Spinner />Verifying…</> : 'Finish sign up'}
-              </Button>
-              <Button variant="ghost" size="lg" onClick={() => { setStep('qr'); setError(''); setMfaCode(''); }}>Back to the QR code</Button>
-            </form>
-          </>
-        )}
+        {step === 'authenticator' && <MfaSetup setupToken={setupToken} onDone={() => setStep('done')} />}
 
         {step === 'done' && (
           <EmptyState icon={CheckCircle2} title="Waiting for approval"

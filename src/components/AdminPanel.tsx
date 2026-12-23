@@ -106,7 +106,7 @@ function Users() {
                   </Td>
                   <Td className="text-text-2">{ROLES[u.role]?.label ?? u.role}</Td>
                   <Td>{u.approved ? <StatusPill tone="success">Approved</StatusPill> : <StatusPill tone="warning">Waiting for approval</StatusPill>}</Td>
-                  <Td className="text-text-2">{u.mfa_enabled ? 'Set up' : 'Not set up'}</Td>
+                  <Td className="text-text-2">{u.mfa_enabled ? 'On' : 'Off'}</Td>
                   <Td className="whitespace-nowrap text-text-2">{u.last_login ? formatDate(u.last_login) : 'Never'}</Td>
                   <Td>
                     <span className="flex items-center justify-end gap-1">
@@ -139,7 +139,7 @@ function Users() {
       )}
       {dialog?.kind === 'authenticator' && (
         <ConfirmDialog busy={busy} title="Reset the authenticator?" confirmLabel="Reset authenticator" onCancel={close}
-          message={`${nameOf(dialog.user)} sets up a new authenticator at the next sign in. Use this for a lost phone.`}
+          message={`The old authenticator stops working. At the next sign in, ${nameOf(dialog.user)} can set up a new one or continue without it. Use this for a lost phone.`}
           onConfirm={() => change(`${dialog.user.id}/reset-mfa`, { method: 'PATCH' }, `Authenticator of ${nameOf(dialog.user)} was reset.`)} />
       )}
       {dialog?.kind === 'delete' && (

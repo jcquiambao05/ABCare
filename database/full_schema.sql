@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS admin_users (
   mfa_enabled           BOOLEAN DEFAULT FALSE,
   mfa_secret            TEXT,
   mfa_secret_temp       TEXT,
+  mfa_skipped           BOOLEAN NOT NULL DEFAULT FALSE, -- the user chose to sign in without an authenticator
 
   -- Security
   failed_login_attempts INTEGER DEFAULT 0,

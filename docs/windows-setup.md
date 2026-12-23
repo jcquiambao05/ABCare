@@ -50,7 +50,7 @@ The first run downloads files from the internet and takes longer than later runs
 
 These passwords are public. Right after installation, sign in to all three accounts. Each first sign in asks for two things:
 
-1. Scan a QR code with an authenticator app, such as Google Authenticator, and enter the 6-digit code. Every later sign in needs a code from that app.
+1. Choose whether to use an authenticator app, such as Google Authenticator. If you use one, scan the QR code and enter the 6-digit code. Every later sign in then needs a code from that app. You can change this later in Settings.
 2. Set a new password of at least 12 characters.
 
 ## 5. Optional settings
