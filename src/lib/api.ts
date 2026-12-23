@@ -41,7 +41,9 @@ export function checkSessionExpiry(): string | null {
   const expired = sessionStorage.getItem('session_expired');
   if (expired) {
     sessionStorage.removeItem('session_expired');
-    return 'Your session expired. Please log in again.';
+    return expired === 'idle'
+      ? 'You were signed out because there was no activity. Please log in again.'
+      : 'Your session expired. Please log in again.';
   }
   return null;
 }

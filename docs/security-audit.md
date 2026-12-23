@@ -15,7 +15,6 @@ Reviewed against the source code on 21 December 2026. This is a code review, not
 | 5 | Medium | Docker publishes the app port on all interfaces, so the firewall rule in the server deployment may not block it | `docker-compose.yml` | Bind to `127.0.0.1` when Nginx is used |
 | 6 | Low | No Content Security Policy | `server.ts` | Add a policy |
 | 7 | Low | Audit records can be changed by anyone with database access | `database/full_schema.sql` | Restrict database permissions |
-| 8 | Low | No automatic sign out after inactivity. Tokens expire after 8 hours | `src/components/App.tsx` | Add a timer |
 | 9 | Medium | Google sign in does not ask for the app's authenticator code. It relies on the security of the Google account | `src/auth/authRoutes.ts` | Require the code after Google sign in |
 | 10 | Medium | A deleted account keeps API and file access until its token expires, up to 8 hours | `src/auth/session.ts` | Check the account in the database on each request |
 
@@ -25,6 +24,7 @@ The first person to sign in to a default account sets its authenticator. Sign in
 
 | Issue | Current state |
 |-------|---------------|
+| No automatic sign out after inactivity | The browser signs out after 15 minutes without activity, with a warning 1 minute before. The token itself still expires after 8 hours |
 | Files in `/uploads` opened without sign in | A signed in session is required. The Nginx rule that blocked photos on the server deployment is removed |
 | Open signup gave staff or doctor access | The superadmin must approve each new account |
 | Default passwords could stay in use | All three default accounts must set a new password. The app also applies this at startup to existing databases |

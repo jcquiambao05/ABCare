@@ -8,9 +8,11 @@ import PatientsPage from './PatientsPage';
 import LoginTransition from './LoginTransition';
 import ToastContainer from './ToastContainer';
 import LazyBoundary from './LazyBoundary';
+import IdleSignOut from './IdleSignOut';
 import { toast } from '../hooks/useToast';
 import { useTodayQueue } from '../hooks/useTodayQueue';
 import { api } from '../lib/api';
+import { currentIdleState, recordActivity, signOutIdle } from '../lib/idle';
 import type { Patient } from '../types/index';
 import {
   PreferencesContext,
@@ -62,6 +64,8 @@ export default function App() {
   useEffect(() => {
     const stored = localStorage.getItem('mediflow_auth_token');
     if (!stored) { setIsLoading(false); return; }
+    // The browser was closed or the PC was off for longer than the limit
+    if (currentIdleState().status === 'expired') { signOutIdle(); return; }
     fetch('/api/auth/me', { headers: { Authorization: `Bearer ${stored}` } })
       .then(r => r.ok ? r.json() : Promise.reject())
       .then(data => {
@@ -105,6 +109,7 @@ export default function App() {
       setMustChangePassword(true);
       return;
     }
+    recordActivity(); // before the token, so other tabs do not see an old time
     localStorage.setItem('mediflow_auth_token', newToken);
     setToken(newToken);
     try {
@@ -272,6 +277,8 @@ export default function App() {
         {showAdminPanel && token && role === 'superadmin' && (
           <LazyBoundary><AdminPanel token={token} onPatientsChanged={fetchPatients} onClose={() => setShowAdminPanel(false)} /></LazyBoundary>
         )}
+
+        {token && <IdleSignOut token={token} />}
 
         {/* Global toast notifications */}
         <ToastContainer />
