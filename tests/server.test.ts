@@ -608,6 +608,28 @@ test('reminders are not reported as sent when SMS is not set up', async () => {
   assert.equal((await db.pool.query('SELECT sms_sent FROM appointments WHERE id = $1', [a.id])).rows[0].sms_sent, false);
 });
 
+test('changes to accounts and records are in the audit log, which staff cannot open', async () => {
+  assert.equal((await call(STAFF, 'GET', '/api/audit-logs')).status, 403);
+  await db.pool.query(`INSERT INTO patients (id, full_name) VALUES ('log-1', 'Test Log')`);
+  await db.pool.query(`INSERT INTO consultation_records (id, patient_id) VALUES ('log-c', 'log-1')`);
+  await db.pool.query(`INSERT INTO chart_images (id, patient_id, file_path, file_type) VALUES ('log-f', 'log-1', 'uploads/charts/none.png', 'image/png')`);
+  const rx = (await call(DOCTOR, 'POST', '/api/prescriptions', { patient_id: 'log-1', type: 'typed', medication_name: 'Test medicine' })).data.id;
+  await account('log-u');
+  await call(STAFF, 'PUT', '/api/consultation-records/log-c/save', { assessment_plan: 'SECRET-PLAN' });
+  await call(DOCTOR, 'PATCH', '/api/consultation-records/log-c/doctor-notes', { doctor_notes: 'SECRET-NOTE' });
+  await call(DOCTOR, 'PUT', `/api/prescriptions/${rx}`, { medication_name: 'Test medicine', dosage: '5' });
+  await call(STAFF, 'DELETE', '/api/chart-images/log-f');
+  await call(SUPERADMIN, 'PATCH', '/api/auth/users/log-u/reset-password', { newPassword: 'Test-Password-2!' });
+  await call(SUPERADMIN, 'DELETE', '/api/auth/users/log-u');
+  const { data: logs } = await call(DOCTOR, 'GET', '/api/audit-logs');
+  const of = (id: string) => logs.filter((l: any) => l.entity_id === id).map((l: any) => l.description).sort();
+  assert.deepEqual(of('log-c'), ['Edited a consultation of Test Log', 'Edited the doctor notes of a consultation of Test Log']);
+  assert.ok(of(rx).includes('Changed a prescription of Test Log'));
+  assert.deepEqual(of('log-f'), ['Deleted a file of Test Log']);
+  assert.deepEqual(of('log-u'), ['Deleted account log-u@test.local', 'Set a temporary password for log-u@test.local']);
+  assert.doesNotMatch(JSON.stringify(logs), /SECRET|Test-Password/);
+});
+
 test('sign up with an authenticator waits for approval, then needs the code', async () => {
   await db.pool.query(`DELETE FROM admin_users WHERE id NOT IN ('superadmin-001', 'staff-001', 'doctor-001')`);
   const password = 'Test-Password-1!';
@@ -623,6 +645,12 @@ test('sign up with an authenticator waits for approval, then needs the code', as
 
   const { rows: [user] } = await db.pool.query(`SELECT id, mfa_enabled FROM admin_users WHERE email = 'signup@test.local'`);
   assert.equal(user.mfa_enabled, true);
+  // A request does not use a place, but approving it needs one
+  assert.equal((await freePlaces(db.pool)).staff, 1);
+  await account('full-2');
+  const full = await call(SUPERADMIN, 'PATCH', `/api/auth/users/${user.id}/approve`);
+  assert.deepEqual([full.status, /places are in use/.test(full.data.error)], [409, true]);
+  await db.pool.query(`DELETE FROM admin_users WHERE id = 'full-2'`);
   assert.equal((await call(SUPERADMIN, 'PATCH', `/api/auth/users/${user.id}/approve`)).status, 200);
   const { tempToken } = (await signIn('signup')).data;
   assert.ok((await post('/api/auth/verify-mfa', { tempToken, mfaCode: mfaCode() })).headers.get('set-cookie'));

@@ -25,7 +25,7 @@ const ageAndSex = (p: Patient) =>
 function PatientStatus({ patient, entry }: { patient: Patient; entry?: QueueEntry }) {
   if (entry?.status === 'in_consultation') return <StatusPill tone="info">In consult</StatusPill>;
   if (entry) return <StatusPill tone="info">In queue · #{entry.position}</StatusPill>;
-  return patient.verified_by_doctor ? <StatusPill tone="success">Verified</StatusPill> : <StatusPill tone="warning">Unverified</StatusPill>;
+  return patient.verified_by_doctor ? <StatusPill tone="success">Verified</StatusPill> : <StatusPill tone="warning">Not yet checked by doctor</StatusPill>;
 }
 
 interface Props {
@@ -68,7 +68,7 @@ export default function PatientsPage({ role, patients, queue, loading, failed, s
   const tabs: TabItem<Tab>[] = [
     { id: 'all', label: 'All', count: patients.length },
     { id: 'queue', label: 'In queue', count: inQueue },
-    { id: 'unverified', label: 'Unverified', count: patients.filter(p => !p.verified_by_doctor).length },
+    { id: 'unverified', label: 'Not checked', count: patients.filter(p => !p.verified_by_doctor).length },
     ...(role === 'superadmin' ? [{ id: 'archived' as const, label: 'Archived' }] : []),
   ];
   const select = `${FIELD} h-9 w-auto! cursor-pointer border-border text-13`;

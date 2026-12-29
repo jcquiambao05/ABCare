@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Pencil, Pill, Plus, Printer, Trash2 } from 'lucide-react';
+import { Copy, Pencil, Pill, Plus, Printer, Trash2 } from 'lucide-react';
 import { toast } from '../hooks/useToast';
 import { useChanged, useUnsaved } from '../hooks/useUnsaved';
 import { api } from '../lib/api';
@@ -12,15 +12,20 @@ import { Button, ConfirmDialog, EmptyState, Input, KebabMenu, LoadError, Notice,
 
 type Form = Record<'medication_name' | 'dosage' | 'instructions', string>;
 
-function PrescriptionForm({ initial, allergy, onSave, onCancel }: {
-  initial?: Prescription;
+const formOf = (rx: Prescription): Form => ({ medication_name: rx.medication_name ?? '', dosage: rx.dosage ?? '', instructions: rx.instructions ?? '' });
+/** Older prescriptions also have a frequency and a duration. The form keeps them in the remarks. */
+const copyOf = (rx: Prescription): Form => ({ ...formOf(rx), instructions: [rx.frequency, rx.duration, rx.instructions].filter(Boolean).join(', ') });
+
+function PrescriptionForm({ title, initial, allergy, onSave, onCancel }: {
+  title: string;
+  initial?: Form;
   /** Recorded allergy notes. Empty when no details were written, null when there is no allergy. */
   allergy: string | null;
   onSave: (form: Form, allergyConfirmed: boolean) => Promise<void>;
   onCancel: () => void;
 }) {
   const [form, setForm] = useState<Form>({
-    medication_name: initial?.medication_name ?? '', dosage: initial?.dosage ?? '', instructions: initial?.instructions ?? '',
+    medication_name: '', dosage: '', instructions: '', ...initial,
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -43,7 +48,7 @@ function PrescriptionForm({ initial, allergy, onSave, onCancel }: {
 
   return (
     <form className="fade-in flex flex-col gap-4 rounded-card border border-accent p-4" onSubmit={e => { e.preventDefault(); save(); }}>
-      <h3 className="text-15 font-semibold">{initial ? 'Edit prescription' : 'New prescription'}</h3>
+      <h3 className="text-15 font-semibold">{title}</h3>
       {error && <Notice tone="danger">{error}</Notice>}
       {allergy === null
         ? <p className="text-13 text-text-muted">No allergies are recorded for this patient.</p>
@@ -70,6 +75,7 @@ export default function PrescriptionSection({ patient, allergy, role }: { patien
   const [prescriptions, setPrescriptions] = useState<Prescription[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [copied, setCopied] = useState<Prescription | null>(null); // filled in the new prescription
   const [editing, setEditing] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Prescription | null>(null);
   const patientId = patient.id;
@@ -123,18 +129,18 @@ export default function PrescriptionSection({ patient, allergy, role }: { patien
     <div className="flex flex-col gap-4">
       {!adding && (canEdit || latest) && (
         <div className="flex flex-wrap gap-2">
-          {canEdit && <Button onClick={() => askUnsaved(() => { setEditing(null); setAdding(true); }, 'prescription')}><Plus /> New prescription</Button>}
+          {canEdit && <Button onClick={() => askUnsaved(() => { setEditing(null); setCopied(null); setAdding(true); }, 'prescription')}><Plus /> New prescription</Button>}
           {latest && <Button onClick={() => print(latest)}><Printer /> Print prescription{localDay(latest.created_at) !== localDay() && ` of ${formatDate(latest.created_at)}`}</Button>}
         </div>
       )}
-      {adding && <PrescriptionForm allergy={allergy} onSave={create} onCancel={() => askUnsaved(() => setAdding(false), 'prescription')} />}
+      {adding && <PrescriptionForm key={copied?.id} title={copied ? 'Prescribe again' : 'New prescription'} initial={copied ? copyOf(copied) : undefined} allergy={allergy} onSave={create} onCancel={() => askUnsaved(() => setAdding(false), 'prescription')} />}
       {failed ? <LoadError what="prescriptions" onRetry={load} />
         : !prescriptions ? <RowsSkeleton rows={3} />
         : !prescriptions.length ? !adding && <EmptyState icon={Pill} title="No prescriptions yet" message={canEdit ? undefined : 'The doctor adds prescriptions here.'} />
         : (
           <ul>
             {prescriptions.map(rx => editing === rx.id ? (
-              <li key={rx.id} className="py-3"><PrescriptionForm initial={rx} allergy={allergy} onSave={(form, confirmed) => update(rx.id, form, confirmed)} onCancel={() => askUnsaved(() => setEditing(null), 'prescription')} /></li>
+              <li key={rx.id} className="py-3"><PrescriptionForm title="Edit prescription" initial={formOf(rx)} allergy={allergy} onSave={(form, confirmed) => update(rx.id, form, confirmed)} onCancel={() => askUnsaved(() => setEditing(null), 'prescription')} /></li>
             ) : (
               <li key={rx.id} className="flex items-start gap-3 border-b border-border-subtle py-3 last:border-b-0">
                 <div className="min-w-0 flex-1">
@@ -146,6 +152,7 @@ export default function PrescriptionSection({ patient, allergy, role }: { patien
                 {(canEdit || rx.medication_name) && (
                   <KebabMenu size="sm" label={`Actions for ${rx.medication_name || 'prescription'}`} items={[
                     ...(rx.medication_name ? [{ label: "Print this day's prescription", icon: Printer, onSelect: () => print(rx) }] : []),
+                    ...(canEdit && rx.medication_name ? [{ label: 'Prescribe again', icon: Copy, onSelect: () => askUnsaved(() => { setEditing(null); setCopied(rx); setAdding(true); }, 'prescription') }] : []),
                     ...(canEdit ? [
                       { label: 'Edit', icon: Pencil, onSelect: () => askUnsaved(() => { setAdding(false); setEditing(rx.id); }, 'prescription') },
                       { label: 'Delete', icon: Trash2, danger: true, onSelect: () => setDeleting(rx) },

@@ -357,6 +357,22 @@ cmd_unlock() {
   ok "$result can sign in again"
 }
 
+# For a superadmin who forgot the password. Other accounts get one in the Admin Panel.
+cmd_reset_password() {
+  local email="${1:-}" password result
+  [ -n "$email" ] || die "Usage: bash manage.sh reset-password <email>"
+  service_running postgres || die "The database is not running. Run: bash manage.sh start"
+  password="$(head -c 300 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c1-12)-Aa1"
+  # The password goes through standard input, so it does not show in the process list
+  result=$(printf '%s\n' "\\set password '$password'" \
+    "UPDATE admin_users SET password_hash = crypt(:'password', gen_salt('bf', 12)), password_must_change = TRUE, password_changed_at = NOW(), session_version = session_version + 1, failed_login_attempts = 0, locked_until = NULL WHERE email = lower(:'email') RETURNING email;" \
+    | dc exec -T postgres sh -c 'psql -qtA -v ON_ERROR_STOP=1 -v email="$1" -U "$POSTGRES_USER" "$POSTGRES_DB"' _ "$email") \
+    || die "Reset failed"
+  [ -n "$result" ] || die "No account with email $email"
+  ok "Temporary password for $result: $password"
+  info "The next sign in asks for a new password."
+}
+
 # ── Local development (Supabase + npm run dev) ─────────────────────────────
 
 # True only if the saved PID is a process group started from this folder.
@@ -460,6 +476,7 @@ Local development (Linux):
 Other:
   reset-mfa <email>  Remove a lost authenticator from an account
   unlock <email>     Unlock an account after 5 wrong passwords
+  reset-password <email>  Set a temporary password for an account
   security         Check for secrets before a git push
 
 HELP
@@ -485,6 +502,7 @@ case "${1:-help}" in
   dev-stop)       cmd_dev_stop "${2:-}" ;;
   reset-mfa)      cmd_reset_mfa "${2:-}" ;;
   unlock)         cmd_unlock "${2:-}" ;;
+  reset-password) cmd_reset_password "${2:-}" ;;
   security)       exec bash "$SCRIPT_DIR/scripts/check-secrets.sh" ;;
   help|-h|--help) cmd_help ;;
   *)              cmd_help; die "Unknown command: $1" ;;

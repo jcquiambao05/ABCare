@@ -12,11 +12,13 @@ interface Props {
   displayName?: string | null;
   sidebarCompact?: boolean;
   queueCount: number | null;
+  /** Accounts waiting for approval, for the Super Admin */
+  waitingAccounts?: number;
   onOpenSettings: () => void;
   onOpenAdmin?: () => void;
 }
 
-export default function Sidebar({ activeTab, setActiveTab, onLogout, role, displayName, sidebarCompact = false, queueCount, onOpenSettings, onOpenAdmin }: Props) {
+export default function Sidebar({ activeTab, setActiveTab, onLogout, role, displayName, sidebarCompact = false, queueCount, waitingAccounts = 0, onOpenSettings, onOpenAdmin }: Props) {
   // Audit log is for doctor/admin and super admin only
   const canSeeAdminItems = role === 'admin' || role === 'superadmin';
   const groups = NAV_GROUPS.map(g => ({ ...g, items: g.items.filter(i => !i.adminOnly || canSeeAdminItems) }));
@@ -42,12 +44,14 @@ export default function Sidebar({ activeTab, setActiveTab, onLogout, role, displ
     );
   };
 
-  const queueBadge = badge && (
+  const countBadge = (count: number, title: string) => (
     <>
-      <span title={`${badge} in today's queue`} className={`${wide} ml-auto rounded-full bg-muted-bg px-2 text-12 text-text-2`}>{badge}</span>
-      <span aria-hidden className={`${narrow} absolute -top-0.5 right-0 min-w-4 rounded-full border border-border bg-surface px-1 text-center text-11 leading-[1.3] text-text-2`}>{badge}</span>
+      <span title={title} className={`${wide} ml-auto rounded-full bg-muted-bg px-2 text-12 text-text-2`}>{count}</span>
+      <span aria-hidden className={`${narrow} absolute -top-0.5 right-0 min-w-4 rounded-full border border-border bg-surface px-1 text-center text-11 leading-[1.3] text-text-2`}>{count}</span>
     </>
   );
+  const queueBadge = badge && countBadge(badge, `${badge} in today's queue`);
+  const accountsBadge = waitingAccounts > 0 && countBadge(waitingAccounts, `${waitingAccounts} waiting for approval`);
 
   return (
     <>
@@ -72,7 +76,7 @@ export default function Sidebar({ activeTab, setActiveTab, onLogout, role, displ
         </nav>
 
         <div className="mt-auto flex flex-col gap-0.5">
-          {role === 'superadmin' && onOpenAdmin && item('admin-panel', 'Admin panel', Shield, onOpenAdmin)}
+          {role === 'superadmin' && onOpenAdmin && item('admin-panel', 'Admin panel', Shield, onOpenAdmin, accountsBadge)}
           {item('settings', 'Settings', Settings, onOpenSettings)}
           <div className={`mt-2.5 flex items-center gap-2.5 ${sidebarCompact ? 'flex-col' : 'max-xl:flex-col xl:rounded-card xl:border xl:border-border xl:p-2.5'}`}>
             <span title={`${name}, ${roleLabel}`}><Avatar name={name} /></span>
@@ -104,7 +108,7 @@ export default function Sidebar({ activeTab, setActiveTab, onLogout, role, displ
         </div>
         <div className="flex border-t border-border-subtle px-4 *:flex-1">
           {[
-            ...(role === 'superadmin' && onOpenAdmin ? [{ label: 'Admin panel', icon: Shield, onClick: onOpenAdmin }] : []),
+            ...(role === 'superadmin' && onOpenAdmin ? [{ label: waitingAccounts ? `Admin panel (${waitingAccounts})` : 'Admin panel', icon: Shield, onClick: onOpenAdmin }] : []),
             { label: 'Settings', icon: Settings, onClick: onOpenSettings },
             { label: 'Sign out', icon: LogOut, onClick: onLogout },
           ].map(a => (

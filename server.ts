@@ -543,12 +543,13 @@ async function startServer() {
 
   app.delete("/api/chart-images/:id", authenticateToken, requireRole('staff'), async (req, res) => {
     try {
-      const r = await pool.query('SELECT file_path FROM chart_images WHERE id = $1', [req.params.id]);
+      const r = await pool.query('SELECT file_path, patient_id FROM chart_images WHERE id = $1', [req.params.id]);
       if (!r.rows[0]) return res.status(404).json({ error: 'Not found' });
       // Delete file from disk
       const filePath = r.rows[0].file_path;
       try { fs.unlinkSync(filePath); } catch { /* file may already be gone */ }
       await pool.query('DELETE FROM chart_images WHERE id = $1', [req.params.id]);
+      await logAudit(req, 'DELETE', 'file', req.params.id, `Deleted a file of ${await patientName(r.rows[0].patient_id)}`);
       res.json({ success: true });
     } catch (err) { res.status(500).json({ error: (err as Error).message }); }
   });
@@ -577,14 +578,14 @@ async function startServer() {
   app.put("/api/consultation-records/:id/save", authenticateToken, requireRole('staff'), async (req, res) => {
     const { subjective_clinical_findings, assessment_plan, reviewer_notes, vitals } = req.body;
     try {
-      await pool.query(`
+      const { rows: [saved] } = await pool.query(`
         UPDATE consultation_records
         SET subjective_clinical_findings=$1,
             assessment_plan=$2,
             reviewer_notes=$3,
             vitals=COALESCE($4::jsonb, vitals),
             updated_at=CURRENT_TIMESTAMP
-        WHERE id=$5
+        WHERE id=$5 RETURNING patient_id
       `, [
         subjective_clinical_findings || null,
         assessment_plan || null,
@@ -592,6 +593,7 @@ async function startServer() {
         vitals ? JSON.stringify(vitals) : null,
         req.params.id
       ]);
+      if (saved) await logAudit(req, 'UPDATE', 'consultation_record', req.params.id, `Edited a consultation of ${await patientName(saved.patient_id)}`);
       res.json({ success: true });
     } catch (err) { res.status(500).json({ error: (err as Error).message }); }
   });
@@ -620,7 +622,8 @@ async function startServer() {
   // Doctor notes — admin only, not visible to staff
   app.patch("/api/consultation-records/:id/doctor-notes", authenticateToken, requireRole('admin'), async (req, res) => {
     try {
-      await pool.query('UPDATE consultation_records SET doctor_notes=$1, updated_at=CURRENT_TIMESTAMP WHERE id=$2', [req.body.doctor_notes || null, req.params.id]);
+      const { rows: [saved] } = await pool.query('UPDATE consultation_records SET doctor_notes=$1, updated_at=CURRENT_TIMESTAMP WHERE id=$2 RETURNING patient_id', [req.body.doctor_notes || null, req.params.id]);
+      if (saved) await logAudit(req, 'UPDATE', 'consultation_record', req.params.id, `Edited the doctor notes of a consultation of ${await patientName(saved.patient_id)}`);
       res.json({ success: true });
     } catch (err) { res.status(500).json({ error: (err as Error).message }); }
   });
@@ -723,7 +726,7 @@ async function startServer() {
         'UPDATE prescriptions SET medication_name=$1, dosage=$2, instructions=$3 WHERE id=$4',
         [medication_name||null, dosage||null, instructions||null, req.params.id]
       );
-      if (allergy) await logAudit(req, 'UPDATE', 'prescription', req.params.id, `Changed prescription for patient ${old.patient_id}. Doctor confirmed it after the allergy warning: ${allergy}`);
+      await logAudit(req, 'UPDATE', 'prescription', req.params.id, `Changed a prescription of ${await patientName(old.patient_id)}${allergy ? `. Doctor confirmed it after the allergy warning: ${allergy}` : ''}`);
       res.json({ success: true });
     } catch (err) { res.status(500).json({ error: (err as Error).message }); }
   });
@@ -1188,7 +1191,7 @@ async function startServer() {
   });
 
   // ── Audit logs ─────────────────────────────────────────────────────────
-  app.get("/api/audit-logs", authenticateToken, requireRole('staff','admin','superadmin'), async (req, res) => {
+  app.get("/api/audit-logs", authenticateToken, requireRole('admin','superadmin'), async (req, res) => {
     try {
       const { date, month } = req.query as Record<string, string>;
       let query = `SELECT * FROM audit_logs`;
@@ -1212,7 +1215,7 @@ async function startServer() {
         'APPOINTMENT_CONFIRMED', 'APPOINTMENT_ATTENDED', 'APPOINTMENT_CANCELLED', 'APPOINTMENT_NO_SHOW',
         'PROCEDURE_ADDED', 'CONSENT_SIGNED',
         'ACCOUNT_LOCKED', 'UNLOCK_ACCOUNT', 'APPROVE_ACCOUNT', 'RESET_MFA', 'ENABLE_MFA', 'DISABLE_MFA', 'SKIP_MFA',
-        'DISABLE_ACCOUNT', 'ENABLE_ACCOUNT', 'ADD_GOOGLE_EMAIL', 'REMOVE_GOOGLE_EMAIL',
+        'CHANGE_PASSWORD', 'DISABLE_ACCOUNT', 'ENABLE_ACCOUNT', 'ADD_GOOGLE_EMAIL', 'REMOVE_GOOGLE_EMAIL',
       ];
       const actionFilter = `action = ANY($${params.length + 1})`;
       query += params.length > 0 ? ` AND ${actionFilter}` : ` WHERE ${actionFilter}`;

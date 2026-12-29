@@ -42,7 +42,7 @@ export function KebabMenu({ items, label = 'More actions', size = 'md', variant 
 
   useEffect(() => {
     if (!open) return;
-    menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus();
+    (menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])') ?? menuRef.current)?.focus();
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (!menuRef.current?.contains(target) && !buttonRef.current?.contains(target)) setPosition(null);
@@ -80,9 +80,9 @@ export function KebabMenu({ items, label = 'More actions', size = 'md', variant 
         <MoreHorizontal />
       </IconButton>
       {open && createPortal(
-        <div ref={menuRef} role="menu" aria-label={label} onKeyDown={handleKeyDown}
+        <div ref={menuRef} role="menu" aria-label={label} tabIndex={-1} onKeyDown={handleKeyDown}
           style={{ ...position, width: MENU_WIDTH }}
-          className="fixed z-[110] rounded-panel border border-border bg-surface p-1 shadow-pop">
+          className="fixed z-[110] rounded-panel border border-border bg-surface p-1 shadow-pop outline-none">
           {items.map(item => (
             <button key={item.label} type="button" role="menuitem" tabIndex={-1} disabled={item.disabled}
               onClick={() => { close(); item.onSelect(); }}

@@ -129,7 +129,7 @@ export default function DetailPanel({ patient, role, onClose, onRefresh, isExpan
     { id: 'history', label: 'History' },
     { id: 'consults', label: 'Consults', count: record ? consultations.length : undefined },
     { id: 'procedures', label: 'Procedures' },
-    { id: 'rx', label: 'Rx' },
+    { id: 'rx', label: 'Prescriptions' },
     { id: 'files', label: 'Files' },
   ];
 
@@ -181,7 +181,7 @@ export default function DetailPanel({ patient, role, onClose, onRefresh, isExpan
             <div className="mt-1.5">
               {shown.verified_by_doctor
                 ? <StatusPill tone="success">Verified{shown.verified_at && ` ${formatDate(shown.verified_at)}`}</StatusPill>
-                : <StatusPill tone="warning">Unverified</StatusPill>}
+                : <StatusPill tone="warning">Not yet checked by doctor</StatusPill>}
             </div>
           </div>
           <div className="flex">
@@ -215,7 +215,7 @@ export default function DetailPanel({ patient, role, onClose, onRefresh, isExpan
             <span className="min-w-0 break-words">{allergy.notes ? `Allergy: ${allergy.notes}` : 'Has allergies. No details were written.'}</span>
           </div>
         )}
-        <Tabs variant="underline" label="Record sections" items={tabs} value={tab} onChange={openTab} />
+        <Tabs variant="underline" className="[&>[role=tablist]]:gap-3" label="Record sections" items={tabs} value={tab} onChange={openTab} />
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-5">
@@ -228,7 +228,7 @@ export default function DetailPanel({ patient, role, onClose, onRefresh, isExpan
       {dialog === 'book' && <AppointmentModal patientId={patient.id} patientName={shown.full_name} onClose={() => setDialog(null)} onSaved={() => toast.success('Appointment saved.')} />}
       {dialog === 'unverify' && (
         <ConfirmDialog title="Remove verification?" confirmLabel="Remove verification" busy={busy} onCancel={() => setDialog(null)} onConfirm={toggleVerified}
-          message={`${shown.full_name} will show as unverified until a doctor verifies the record again.`} />
+          message={`${shown.full_name} will show as not yet checked until a doctor verifies the record again.`} />
       )}
       {dialog === 'archive' && (
         <ConfirmDialog danger title="Archive this patient?" confirmLabel="Archive patient" busy={busy} onCancel={() => setDialog(null)} onConfirm={archive}

@@ -113,7 +113,7 @@ export default function QueuePage({ role, onQueueChanged, onPatientsChanged }: {
 
   const confirm = async () => {
     if (confirming === 'reset') await send('/api/queue/reset', 'POST', {}, 'The queue was reset.');
-    else if (confirming === 'archive') await send('/api/queue/archive', 'POST', {}, 'The day was archived.');
+    else if (confirming === 'archive') await send('/api/queue/archive', 'POST', {}, 'The day was closed.');
     else if (confirming && await send(`/api/queue/${confirming.id}/done`, 'PATCH', {}, 'Consultation marked as done.')) setFollowUp({ entry: confirming, booking: false });
     setConfirming(null);
   };
@@ -121,7 +121,7 @@ export default function QueuePage({ role, onQueueChanged, onPatientsChanged }: {
   const found = useMemo(() => searchPatients(patients, search), [patients, search]);
 
   const pageMenu: MenuItem[] = [
-    ...(isStaff ? [{ label: 'Archive day', icon: Archive, onSelect: () => setConfirming('archive') }] : []),
+    ...(isStaff ? [{ label: 'Close the day', icon: Archive, onSelect: () => setConfirming('archive') }] : []),
     ...(isDoctor ? [{ label: 'Reset queue', icon: RotateCcw, danger: true, onSelect: () => setConfirming('reset') }] : []),
   ];
 
@@ -245,7 +245,7 @@ export default function QueuePage({ role, onQueueChanged, onPatientsChanged }: {
           {...(confirming === 'reset'
             ? { title: 'Reset today\'s queue?', confirmLabel: 'Reset queue', message: 'Every entry of today will be deleted, including patients already seen. They will no longer count in the dashboard. This cannot be undone.' }
             : confirming === 'archive'
-              ? { title: 'Archive the day?', confirmLabel: 'Archive day', message: `${entries.length > done ? `${plural(entries.length - done, 'patient')} not done yet will be cleared too. ` : ''}Today's queue will be cleared from this page. The visits are kept for the dashboard.` }
+              ? { title: 'Close the day?', confirmLabel: 'Close the day', message: `${entries.length > done ? `${plural(entries.length - done, 'patient')} not done yet will be cleared too. ` : ''}Today's queue will be cleared from this page. The visits are kept for the dashboard.` }
               : { title: 'Mark as done?', confirmLabel: 'Mark as done', message: `The consultation of ${confirming.patient_name} will be marked as complete.` })} />
       )}
 

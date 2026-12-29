@@ -132,7 +132,7 @@ export default function RecordOverview({ patient, history, consultations, age, c
         {problems.length || family.length || medicines.length ? (
           <ul className="flex flex-wrap gap-1.5 text-13">
             {problems.map(f => <li key={f.key} className="rounded-control border border-border px-2 py-1">{f.label}{f.notes && `: ${f.notes}`}</li>)}
-            {family.map(f => <li key={`family-${f.key}`} className="rounded-control border border-border px-2 py-1 text-text-3"><abbr title="Family history" className="no-underline">FHx</abbr>: {f.notes || f.label}</li>)}
+            {family.map(f => <li key={`family-${f.key}`} className="rounded-control border border-border px-2 py-1 text-text-3">Family history: {f.notes || f.label}</li>)}
             {medicines.map((m, i) => <li key={i} className="rounded-control border border-transparent bg-muted-bg px-2 py-1 text-text-2">{m}</li>)}
           </ul>
         ) : <p className="text-13 text-text-muted">None reported.</p>}

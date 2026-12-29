@@ -35,10 +35,7 @@ function createEmailTransport() {
 
 async function sendOtpEmail(toEmail: string, otp: string, userName: string): Promise<boolean> {
   const transport = createEmailTransport();
-  if (!transport) {
-    console.log(`[EMAIL] No email config — OTP for ${toEmail}: ${otp}`);
-    return false;
-  }
+  if (!transport) return false;
   try {
     await transport.sendMail({
       from: process.env.EMAIL_FROM || 'ABCare <noreply@abcclinic.com>',
@@ -260,10 +257,10 @@ export default function initAuthRoutes(pool: Pool) {
     if (!email) return res.status(400).json({ error: 'Email required' });
 
     // The code itself is never sent to the browser
-    const emailConfigured = Boolean(process.env.EMAIL_USER && process.env.EMAIL_PASS);
-    const codeMessage = emailConfigured
-      ? 'If an account exists with that email, a 6-digit code has been sent. It expires in 10 minutes.'
-      : 'Email is not set up. If the account exists, the administrator can read the code in the app log. It expires in 10 minutes.';
+    if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
+      return res.status(503).json({ error: 'Codes by email are not set up. Ask the Super Admin for a temporary password.' });
+    }
+    const codeMessage = 'If an account exists with that email, a 6-digit code has been sent. It expires in 10 minutes.';
 
     try {
       const result = await pool.query(
@@ -311,7 +308,7 @@ export default function initAuthRoutes(pool: Pool) {
       const userName = user.display_name || user.name || email.split('@')[0];
       const emailSent = await sendOtpEmail(user.email, otp, userName);
 
-      if (!emailSent && emailConfigured) {
+      if (!emailSent) {
         return res.status(503).json({ error: 'The code could not be sent. Contact the administrator.' });
       }
 
@@ -351,6 +348,7 @@ export default function initAuthRoutes(pool: Pool) {
         [passwordHash, user.id]
       );
 
+      await logEvent(user, 'CHANGE_PASSWORD', 'user', user.id, `${user.email} set a new password with an email code`);
       res.json({ message: 'Password updated successfully. You can now log in.' });
     } catch (error) {
       console.error('Reset password error:', error);
@@ -816,9 +814,10 @@ export default function initAuthRoutes(pool: Pool) {
       return res.status(400).json({ error: 'Cannot delete the primary superadmin account' });
     }
     try {
-      const r = await pool.query('SELECT name, role FROM admin_users WHERE id = $1', [req.params.id]);
+      const r = await pool.query('SELECT email FROM admin_users WHERE id = $1', [req.params.id]);
       if (!r.rows[0]) return res.status(404).json({ error: 'User not found' });
       await pool.query('DELETE FROM admin_users WHERE id = $1', [req.params.id]);
+      await logAction(req, 'DELETE', req.params.id, `Deleted account ${r.rows[0].email}`);
       res.json({ success: true });
     } catch (error) {
       // Clinic hours and blocked dates point to the doctor
@@ -829,18 +828,19 @@ export default function initAuthRoutes(pool: Pool) {
     }
   });
 
+  const refuseFull = (res: Response, role: string) =>
+    res.status(409).json({ error: `Both ${role === 'admin' ? 'doctor' : 'staff'} places are in use. Disable or delete another account first.` });
+
   // PATCH /api/auth/users/:id/disable — no more access, from the next request on. The records stay, and the place is free.
   // PATCH /api/auth/users/:id/enable — needs a free place
   for (const disabled of [true, false]) {
     router.patch(`/users/:id/${disabled ? 'disable' : 'enable'}`, authenticateToken, requireSuperAdmin, async (req: Request, res: Response) => {
       try {
-        const { rows: [user] } = await pool.query('SELECT email, role, disabled FROM admin_users WHERE id = $1', [req.params.id]);
+        const { rows: [user] } = await pool.query('SELECT email, role, disabled, approved FROM admin_users WHERE id = $1', [req.params.id]);
         if (!user) return res.status(404).json({ error: 'User not found' });
         if (user.role === 'superadmin') return res.status(400).json({ error: 'The Super Admin account cannot be disabled' });
         if (user.disabled === disabled) return res.json({ success: true });
-        if (!disabled && (await freePlaces(pool))[user.role as AccountRole] <= 0) {
-          return res.status(409).json({ error: `Both ${user.role === 'admin' ? 'doctor' : 'staff'} places are in use. Disable or delete another account first.` });
-        }
+        if (!disabled && user.approved && (await freePlaces(pool))[user.role as AccountRole] <= 0) return refuseFull(res, user.role);
         // Older sessions must not work again after Enable
         await pool.query('UPDATE admin_users SET disabled = $1, session_version = session_version + 1 WHERE id = $2', [disabled, req.params.id]);
         await logAction(req, disabled ? 'DISABLE_ACCOUNT' : 'ENABLE_ACCOUNT', req.params.id, `${disabled ? 'Disabled' : 'Enabled'} account ${user.email}`);
@@ -851,7 +851,7 @@ export default function initAuthRoutes(pool: Pool) {
     });
   }
 
-  // PATCH /api/auth/users/:id/approve — allow a signup account to sign in
+  // PATCH /api/auth/users/:id/approve — allow a signup account to sign in. Needs a free place.
   // PATCH /api/auth/users/:id/reset-mfa — for a lost phone; the next sign in asks again whether to use one
   // PATCH /api/auth/users/:id/unlock — ends the 15 minute lock after 5 wrong passwords
   const accountActions = {
@@ -862,6 +862,10 @@ export default function initAuthRoutes(pool: Pool) {
   for (const [name, { set, action, text }] of Object.entries(accountActions)) {
     router.patch(`/users/:id/${name}`, authenticateToken, requireSuperAdmin, async (req: Request, res: Response) => {
       try {
+        if (name === 'approve') {
+          const { rows: [user] } = await pool.query('SELECT role FROM admin_users WHERE id = $1 AND NOT approved AND NOT disabled', [req.params.id]);
+          if (user && (await freePlaces(pool))[user.role as AccountRole] <= 0) return refuseFull(res, user.role);
+        }
         const r = await pool.query(`UPDATE admin_users SET ${set} WHERE id = $1 RETURNING email`, [req.params.id]);
         if (!r.rows[0]) return res.status(404).json({ error: 'User not found' });
         await logAction(req, action, req.params.id, `${text} ${r.rows[0].email}`);
@@ -883,8 +887,9 @@ export default function initAuthRoutes(pool: Pool) {
       const hash = await bcrypt.hash(newPassword, 12);
       const r = await pool.query(
         `UPDATE admin_users SET password_hash = $1, password_must_change = TRUE, password_changed_at = NOW(), session_version = session_version + 1,
-           failed_login_attempts = 0, locked_until = NULL WHERE id = $2 RETURNING id`, [hash, req.params.id]);
+           failed_login_attempts = 0, locked_until = NULL WHERE id = $2 RETURNING email`, [hash, req.params.id]);
       if (!r.rows[0]) return res.status(404).json({ error: 'User not found' });
+      await logAction(req, 'CHANGE_PASSWORD', req.params.id, `Set a temporary password for ${r.rows[0].email}`);
       res.json({ success: true });
     } catch (error) {
       res.status(500).json({ error: 'Internal server error' });
@@ -964,6 +969,7 @@ export default function initAuthRoutes(pool: Pool) {
         [newHash, userId]
       );
 
+      await logEvent(updated, 'CHANGE_PASSWORD', 'user', updated.id, `${updated.email} changed the password`);
       if (finishing) return await finishSignIn(req, res, updated);
       setSessionCookie(req, res, updated); // this browser stays signed in, the others do not
       res.json({ success: true, message: 'Password changed successfully.' });

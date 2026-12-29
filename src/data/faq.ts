@@ -37,7 +37,7 @@ export const FAQ_DATA: FaqCategory[] = [
         a: 'Open the menu of the row and choose Remove from queue. If the doctor already called the patient, choose Back to waiting first.',
       },
       {
-        q: 'What is "Archive day"?',
+        q: 'What is "Close the day"?',
         a: 'It clears the queue at the end of the clinic day. Staff find it in the menu at the top of the Queue page. The visits are kept for the dashboard.',
       },
     ],
@@ -122,7 +122,7 @@ export const FAQ_DATA: FaqCategory[] = [
       },
       {
         q: 'How do I reset my password?',
-        a: 'On the sign in screen, click Forgot password? and enter your email. You receive a 6-digit code that works for 10 minutes. Enter the code and set a new password.',
+        a: 'On the sign in screen, click Forgot password? and enter your email. You receive a 6-digit code that works for 10 minutes. Enter the code and set a new password. If the clinic has no email set up, ask the Super Admin for a temporary password.',
       },
       {
         q: 'What is the authenticator code?',
@@ -130,7 +130,7 @@ export const FAQ_DATA: FaqCategory[] = [
       },
       {
         q: 'How many accounts can be created?',
-        a: 'At most 2 staff accounts and 2 doctor accounts. After that, the sign up page shows that registration is closed. The Super Admin approves each new account before it can sign in. A disabled account does not count.',
+        a: 'At most 2 staff accounts and 2 doctor accounts. After that, the sign up page shows that registration is closed. The Super Admin approves each new account before it can sign in. Accounts that are disabled or waiting for approval do not count.',
       },
       {
         q: 'What is the difference between Staff and Admin?',

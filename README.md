@@ -70,7 +70,7 @@ Five wrong passwords lock an account for 15 minutes. The superadmin can select U
 
 The superadmin can disable an account in the same place. A disabled account cannot sign in and does not use one of the 2 places of its role. A password set by the superadmin is temporary: the user must change it at the next sign in. Every password change ends the older sessions of that account.
 
-If email is not set up, password reset codes are written to the app log. Read them with `bash manage.sh logs`.
+If email is not set up, users who forget the password ask the superadmin for a temporary one. If the superadmin forgets the password, run `bash manage.sh reset-password adminabcare@abclinic.local`.
 
 ## Commands
 
@@ -89,6 +89,7 @@ If email is not set up, password reset codes are written to the app log. Read th
 | `bash manage.sh restore <file>` | Restore a database or patient files backup |
 | `bash manage.sh reset-mfa <email>` | Remove a lost authenticator from an account |
 | `bash manage.sh unlock <email>` | Unlock an account after 5 wrong passwords |
+| `bash manage.sh reset-password <email>` | Set a temporary password for an account |
 | `bash manage.sh security` | Check for secrets before a git push |
 
 Run `bash manage.sh help` for the full list. Backups are saved in `backups/`. They are also copied to a USB drive that has a folder named `ABCBACKUP`.

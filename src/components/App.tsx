@@ -157,6 +157,15 @@ export default function App() {
 
   useEffect(() => { if (session) fetchPatients(); }, [session, fetchPatients]);
 
+  // Accounts waiting for approval. Counted again on each page change and after the Admin panel closes.
+  const [waitingAccounts, setWaitingAccounts] = useState(0);
+  useEffect(() => {
+    if (!session || role !== 'superadmin' || showAdminPanel) return;
+    api('/api/auth/users')
+      .then((users: { approved: boolean; disabled: boolean }[]) => setWaitingAccounts(users.filter(u => !u.approved && !u.disabled).length))
+      .catch(() => { /* the Admin panel shows the error */ });
+  }, [session, role, showAdminPanel, activeTab]);
+
   const { queue, refreshQueue } = useTodayQueue(session !== null, activeTab);
   const selectedPatient = patients.find(p => p.id === selectedId) ?? null;
 
@@ -224,6 +233,7 @@ export default function App() {
           displayName={displayName}
           sidebarCompact={preferences.sidebarCompact}
           queueCount={queue && queue.filter(q => q.status !== 'done').length}
+          waitingAccounts={waitingAccounts}
           onOpenSettings={() => setShowSettings(true)}
           onOpenAdmin={role === 'superadmin' ? () => setShowAdminPanel(true) : undefined}
         />
@@ -240,7 +250,7 @@ export default function App() {
               </div>
               {selectedPatient && (
                 // Beside the table on wide screens, over it on small ones
-                <div className={`slide-in absolute inset-0 z-10 bg-surface lg:static lg:shrink-0 lg:border-l lg:border-border ${isExpanded ? 'lg:w-full' : 'lg:w-[440px]'}`}>
+                <div className={`slide-in absolute inset-0 z-10 bg-surface lg:static lg:shrink-0 lg:border-l lg:border-border ${isExpanded ? 'lg:w-full' : 'lg:w-[464px]'}`}>
                   <LazyBoundary><DetailPanel
                     key={selectedPatient.id}
                     patient={selectedPatient}

@@ -35,7 +35,7 @@ The first person to sign in to a default account sets its password and its authe
 | Authenticator could be bypassed | An account with an authenticator cannot sign in without the code. Turning it off in Settings needs the password |
 | The token from the password step opened parts of the API | Tokens for unfinished steps are refused by the API |
 | Anyone could set the authenticator of an account by its id | Setup needs a token given after signup or a correct password |
-| Without email settings, password reset codes were shown in the browser | Codes are written only to the app log |
+| Without email settings, password reset codes were shown in the browser | No code is created without email settings. The superadmin sets a temporary password |
 | Unlimited attempts at authenticator codes | Limited to 20 in 15 minutes by address |
 | Different password rules | One rule: 12 characters with upper case, lower case, number and special character |
 | Part of `JWT_SECRET` in the log | Removed |

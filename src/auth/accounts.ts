@@ -39,11 +39,11 @@ export async function prepareAccounts(db: PoolClient): Promise<void> {
   }
 }
 
-/** Places left for each role. A disabled account does not use one. */
+/** Places left for each role. A disabled account, or one that waits for approval, does not use one. */
 export async function freePlaces(pool: Pool): Promise<Record<AccountRole, number>> {
   const { rows: [used] } = await pool.query(`
     SELECT COUNT(*) FILTER (WHERE role = 'staff')::int AS staff, COUNT(*) FILTER (WHERE role = 'admin')::int AS admin
-    FROM admin_users WHERE NOT disabled`);
+    FROM admin_users WHERE approved AND NOT disabled`);
   return { staff: Math.max(0, MAX_PER_ROLE - used.staff), admin: Math.max(0, MAX_PER_ROLE - used.admin) };
 }
 
