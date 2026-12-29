@@ -89,7 +89,7 @@ export default function ConsultationTimeline({ records, patientId, age, role, ad
 
   const update = async (record: SavedConsultation, draft: ConsultationDraft) => {
     const { subjective_clinical_findings, assessment_plan, vitals } = draft;
-    const body = { subjective_clinical_findings, assessment_plan, reviewer_notes: record.reviewer_notes || '', vitals };
+    const body = { subjective_clinical_findings, assessment_plan, reviewer_notes: record.reviewer_notes || '', vitals: vitals ?? {} }; // {} clears the saved vitals
     if (await send(`/api/consultation-records/${record.id}/save`, 'PUT', body, 'Consultation saved.')) setEditing(null);
   };
 

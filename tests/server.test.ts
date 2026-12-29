@@ -128,7 +128,7 @@ test('the AI summary for staff does not use doctor notes', async () => {
 test('files uploaded in the same second are all kept', async () => {
   const uploads = await Promise.all(Array.from({ length: 8 }, (_, i) => {
     const form = new FormData();
-    form.append('file', new Blob([`file ${i}`], { type: 'image/png' }), 'chart.png');
+    form.append('file', new Blob([Buffer.from(PNG.split(',')[1], 'base64'), `file ${i}`], { type: 'image/png' }), 'chart.png');
     return call(STAFF, 'POST', `/api/patients/${i % 2 ? 'p1' : 'p2'}/chart-image`, form);
   }));
   assert.equal(new Set(uploads.map(u => u.data.path)).size, 8);
@@ -595,7 +595,7 @@ test('many patients added at the same time get different positions', async () =>
 test('vitals are saved with a new consultation, and the doctor can mark it reviewed', async () => {
   const saved = await call(STAFF, 'POST', '/api/consultation-records', { patient_id: 'p2', vitals: { heart_rate: 72 } });
   assert.deepEqual(saved.data.vitals, { heart_rate: 72 });
-  assert.equal((await call(STAFF, 'POST', '/api/consultation-records', { patient_id: 'p2' })).status, 200);
+  assert.equal((await call(STAFF, 'POST', '/api/consultation-records', { patient_id: 'p2' })).status, 400);
   assert.equal((await call(DOCTOR, 'PUT', `/api/consultation-records/${saved.data.id}/mark`)).status, 200);
   assert.equal((await db.pool.query('SELECT reviewed FROM consultation_records WHERE id = $1', [saved.data.id])).rows[0].reviewed, true);
 });
@@ -663,4 +663,106 @@ test('sign up with an authenticator waits for approval, then needs the code', as
   assert.equal((await call(SUPERADMIN, 'PATCH', `/api/auth/users/${user.id}/approve`)).status, 200);
   const { tempToken } = (await signIn('signup')).data;
   assert.ok((await post('/api/auth/verify-mfa', { tempToken, mfaCode: mfaCode() })).headers.get('set-cookie'));
+});
+
+const PLAIN = /column|syntax|relation|constraint|undefined|function|invalid input/i;
+
+test('values of the wrong type are refused, and the app keeps running', async () => {
+  const wrong: [string, string, string, unknown][] = [
+    ['', 'POST', '/api/auth/login', { email: 1, password: 'x' }],
+    ['', 'POST', '/api/auth/signup', { name: 1, email: 'a@test.local', password: 'x', confirmPassword: 'x', role: 'staff' }],
+    ['', 'POST', '/api/auth/reset-password', { email: ['a'], otp: {}, newPassword: 'x' }],
+    [STAFF, 'POST', '/api/patients', { full_name: { a: 1 } }],
+    [STAFF, 'POST', '/api/patients', { full_name: 'Test Null\0' }],
+    [STAFF, 'POST', '/api/procedures', { patient_id: 'p1', procedure_type: 'custom', custom_type: 5 }],
+    [STAFF, 'POST', '/api/patients/p1/medical-history', { past_medical: 'text' }],
+    [DOCTOR, 'POST', '/api/prescriptions', { patient_id: 'p1', type: 'typed' }],
+    [DOCTOR, 'POST', '/api/schedule-blocks', { block_date: 'not a date' }],
+  ];
+  for (const [token, method, url, body] of wrong) {
+    const { status, data } = await call(token, method, url, body);
+    assert.equal(status, 400, `${url} ${JSON.stringify(body)}`);
+    assert.doesNotMatch(data.error, PLAIN);
+  }
+  const broken = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"email":' });
+  assert.equal(broken.status, 400);
+  assert.match((await broken.json() as any).error, /could not be read/);
+  assert.equal((await fetch(`${base}/api/health`)).status, 200);
+});
+
+test('patient details are checked, and an old phone number does not block an edit', async () => {
+  const refused = [
+    { full_name: '  ' }, { contact_number: '12' }, { contact_number: 'call the shop' }, { date_of_birth: '2999-01-01' }, { date_of_birth: '2026-02-31' },
+    { date_of_birth: '1700-01-01' }, { age: -1 }, { age: 500 }, { age: 'ten' }, { address: 'x'.repeat(501) },
+  ];
+  for (const wrong of refused) {
+    const { status, data } = await call(STAFF, 'POST', '/api/patients', { full_name: 'Test Wrong', ...wrong });
+    assert.equal(status, 400, JSON.stringify(wrong).slice(0, 80));
+    assert.doesNotMatch(data.error, PLAIN);
+  }
+  const { data } = await call(STAFF, 'POST', '/api/patients', { full_name: ' Test Baby ', age: 0, contact_number: '+63 917 123 4567' });
+  assert.equal(data.age, 0);
+  assert.equal(data.full_name, 'Test Baby');
+  assert.equal((await call(STAFF, 'POST', '/api/patients', { full_name: 'Test Born', age: 99, date_of_birth: '2000-01-01' })).data.age < 99, true);
+
+  await db.pool.query(`UPDATE patients SET contact_number = 'old 123' WHERE id = 'p2'`);
+  assert.equal((await call(STAFF, 'PUT', '/api/patients/p2', { full_name: 'Test Two', contact_number: 'old 123' })).status, 200);
+  assert.equal((await call(STAFF, 'PUT', '/api/patients/p2', { full_name: 'Test Two', contact_number: 'old 1234' })).status, 400);
+  assert.equal((await call(STAFF, 'PUT', '/api/patients/missing', { full_name: 'Test' })).status, 404);
+  await db.pool.query(`UPDATE patients SET contact_number = NULL WHERE id = 'p2'`);
+});
+
+test('an empty consultation or unknown vitals are refused, and saved vitals can be cleared', async () => {
+  const save = (body: object) => call(STAFF, 'POST', '/api/consultation-records', { patient_id: 'p2', ...body });
+  for (const wrong of [{ assessment_plan: '  ', vitals: {} }, { vitals: { heart_rate: 'fast' } }, { vitals: { heart_rate: -1 } }, { vitals: { other: 1 } }, { vitals: [1] }, { assessment_plan: 'Rest', date: '2999-01-01' }]) {
+    assert.equal((await save(wrong)).status, 400, JSON.stringify(wrong));
+  }
+  assert.equal((await call(STAFF, 'POST', '/api/consultation-records', { patient_id: 'missing', assessment_plan: 'Rest' })).status, 404);
+  const { data } = await save({ assessment_plan: 'Rest', vitals: { heart_rate: 72 } });
+  const url = `/api/consultation-records/${data.id}/save`;
+  assert.equal((await call(STAFF, 'PUT', url, { assessment_plan: '', vitals: {} })).status, 400);
+  assert.equal((await call(STAFF, 'PUT', url, { assessment_plan: 'Rest', vitals: {} })).status, 200);
+  assert.deepEqual((await db.pool.query('SELECT vitals FROM consultation_records WHERE id = $1', [data.id])).rows[0].vitals, {});
+});
+
+test('the content of an upload is checked, not only its name', async () => {
+  const image = new Uint8Array(Buffer.from(PNG.split(',')[1], 'base64'));
+  const send = (content: BlobPart, type: string, name: string, id = 'p2') => {
+    const form = new FormData();
+    form.append('file', new Blob([content], { type }), name);
+    return call(STAFF, 'POST', `/api/patients/${id}/chart-image`, form);
+  };
+  const files = () => readdirSync(path.join(folder, 'uploads/charts')).length;
+  const before = files();
+  for (const [content, type, name] of [['<script>alert(1)</script>', 'image/png', 'a.png'], ['', 'application/pdf', 'a.pdf'], ['MZ', 'image/jpeg', 'a.jpg'], ['text', 'text/html', 'a.html']] as const) {
+    assert.equal((await send(content, type, name)).status, 400, name);
+  }
+  assert.equal((await send(image, 'image/png', 'a.png', 'missing')).status, 404);
+  assert.equal(files(), before, 'a refused file is not kept');
+  assert.match((await send(image, 'image/jpeg', 'photo.jpg')).data.path, /\.png$/);
+  assert.match((await send('%PDF-1.4 test', 'application/pdf', 'scan.pdf')).data.path, /\.pdf$/);
+  const large = await send(Buffer.alloc(20 * 1024 * 1024 + 1), 'application/pdf', 'large.pdf');
+  assert.match(large.data.error, /larger than 20 MB/);
+});
+
+test('staff collect the consent of an existing patient once', async () => {
+  const sign = (token: string, id: string, signature_data_url: unknown) => call(token, 'POST', `/api/patients/${id}/consent`, { signature_data_url });
+  assert.equal((await sign(DOCTOR, 'p2', PNG)).status, 403);
+  assert.equal((await sign(STAFF, 'p2', 'hello')).status, 400);
+  assert.equal((await sign(STAFF, 'p2', PNG)).status, 200);
+  const signatures = () => readdirSync(path.join(folder, 'uploads/signatures')).length;
+  const count = signatures();
+  assert.equal((await sign(STAFF, 'p2', PNG)).status, 409);
+  assert.equal(signatures(), count);
+  assert.ok((await call(STAFF, 'GET', '/api/patients/p2')).data.privacy_consent_signature_path);
+  assert.equal((await db.pool.query(`SELECT 1 FROM audit_logs WHERE action = 'CONSENT_SIGNED' AND entity_id = 'p2'`)).rows.length, 1);
+});
+
+test('a name with HTML is shown as text in the password reset email', async () => {
+  await db.pool.query(`UPDATE admin_users SET name = '<b>Test</b>', display_name = '<b>Test</b>' WHERE id = 'doctor-001'`);
+  const { rows: [{ email }] } = await db.pool.query(`SELECT email FROM admin_users WHERE id = 'doctor-001'`);
+  await fetch(`${base}/api/auth/forgot-password`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '10.9.9.9' }, body: JSON.stringify({ email }) });
+  const html = emails.at(-1)!.split(/content-type: text\/html/i)[1];
+  assert.ok(html, 'the email has an HTML part');
+  assert.doesNotMatch(html.replace(/=\r\n/g, ''), /<b>Test/);
 });

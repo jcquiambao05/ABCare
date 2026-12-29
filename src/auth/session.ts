@@ -80,7 +80,7 @@ export const createAccessCheck = (pool: Pool) => async (req: Request, res: Respo
     (req as any).user = { ...user, email: account.email, role: account.role };
   } catch (err) {
     console.error('Account check failed:', (err as Error).message);
-    return res.status(500).json({ error: 'Internal server error' });
+    return res.status(500).json({ error: 'Something went wrong on the server. Try again.' });
   }
   next();
 };

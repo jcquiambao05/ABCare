@@ -2,12 +2,15 @@ import { useState, type ReactNode } from 'react';
 import { Pencil, Upload } from 'lucide-react';
 import { useChanged, useUnsaved } from '../hooks/useUnsaved';
 import { api } from '../lib/api';
-import { EMPTY, formatDate, formatPhone, localDay, photoUrl } from '../lib/format';
+import { findDuplicate } from '../lib/duplicates';
+import { ageOf, calcAge, EMPTY, formatDate, formatPhone, localDay, photoUrl } from '../lib/format';
+import { birthError, PHONE_HINT, phoneError } from '../lib/inputRules';
 import { FAMILY_LABELS, PAST_MEDICAL_LABELS, positiveFindings, readVitals } from '../lib/medical';
 import { askUnsaved } from '../lib/unsaved';
 import type { Patient, PatientMedicalHistory } from '../types/index';
 import type { SavedConsultation } from './ConsultationForm';
 import { ReviewPill, TimelineItem } from './ConsultationTimeline';
+import PatientConsent from './PatientConsent';
 import { Avatar, Button, buttonClass, Input, Notice, Select, Textarea } from './ui';
 
 function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
@@ -31,11 +34,14 @@ const withSaved = (options: string[], saved: string) => (saved && !options.inclu
 function DetailsForm({ patient, onSaved, onCancel }: { patient: Patient; onSaved: () => Promise<void>; onCancel: () => void }) {
   const [form, setForm] = useState<Details>(() => ({
     ...Object.fromEntries(DETAIL_FIELDS.map(k => [k, String(patient[k] ?? '')])) as Details,
+    age: String(ageOf(patient) ?? ''),
     date_of_birth: localDay(patient.date_of_birth || null),
   }));
   const [photo, setPhoto] = useState<{ file: File; preview: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [wrong, setWrong] = useState<{ phone?: string | null; birth?: string | null }>({});
+  const [duplicate, setDuplicate] = useState<Patient | null>(null);
 
   useUnsaved('details', useChanged([form, photo?.preview]));
 
@@ -44,9 +50,21 @@ function DetailsForm({ patient, onSaved, onCancel }: { patient: Patient; onSaved
     onChange: (e: { target: { value: string } }) => setForm(f => ({ ...f, [key]: e.target.value })),
   });
 
-  const save = async () => {
+  // An old number that does not fit the format can stay as it is
+  const checkPhone = () => (form.contact_number.trim() === (patient.contact_number ?? '').trim() ? null : phoneError(form.contact_number));
+
+  const save = async (evenIfDuplicate: boolean) => {
+    const problems = { phone: checkPhone(), birth: birthError(form.date_of_birth) };
+    setWrong(problems);
+    if (problems.phone || problems.birth) return;
     setSaving(true); setError('');
     try {
+      const changed = form.full_name !== patient.full_name || form.contact_number !== (patient.contact_number ?? '');
+      if (!evenIfDuplicate && changed) {
+        const found = await findDuplicate(form, patient.id);
+        setDuplicate(found);
+        if (found) { setSaving(false); return; }
+      }
       await api(`/api/patients/${patient.id}`, { method: 'PUT', body: JSON.stringify(form) });
       if (photo) {
         const body = new FormData();
@@ -59,7 +77,7 @@ function DetailsForm({ patient, onSaved, onCancel }: { patient: Patient; onSaved
   };
 
   return (
-    <form className="fade-in flex flex-col gap-4" onSubmit={e => { e.preventDefault(); save(); }}>
+    <form className="fade-in flex flex-col gap-4" onSubmit={e => { e.preventDefault(); save(false); }}>
       {error && <Notice tone="danger">{error}</Notice>}
       <div className="flex items-center gap-3">
         <Avatar name={form.full_name} src={photo?.preview ?? photoUrl(patient.profile_photo_path)} size="lg" />
@@ -72,8 +90,9 @@ function DetailsForm({ patient, onSaved, onCancel }: { patient: Patient; onSaved
       </div>
       <div className="grid gap-4 @sm:grid-cols-2">
         <Input label="Full name" required className="@sm:col-span-2" {...bind('full_name')} />
-        <Input label="Date of birth" type="date" max={localDay()} {...bind('date_of_birth')} />
-        <Input label="Age" type="number" min="0" {...bind('age')} />
+        <Input label="Date of birth" type="date" max={localDay()} error={wrong.birth} value={form.date_of_birth}
+          onChange={e => { const dob = e.target.value; setForm(f => ({ ...f, date_of_birth: dob, age: dob ? String(calcAge(dob) ?? '') : f.age })); }} />
+        <Input label="Age" type="number" min="0" hint={form.date_of_birth ? 'From the date of birth.' : undefined} disabled={!!form.date_of_birth} {...bind('age')} />
         <Select label="Sex" {...bind('gender')}>
           <option value="">Not stated</option>
           {withSaved(['Male', 'Female', 'Other'], patient.gender ?? '').map(o => <option key={o}>{o}</option>)}
@@ -82,11 +101,17 @@ function DetailsForm({ patient, onSaved, onCancel }: { patient: Patient; onSaved
           <option value="">Not stated</option>
           {withSaved(['Single', 'Married', 'Widowed', 'Separated'], patient.civil_status ?? '').map(o => <option key={o}>{o}</option>)}
         </Select>
-        <Input label="Contact number" type="tel" {...bind('contact_number')} />
+        <Input label="Contact number" type="tel" hint={PHONE_HINT} error={wrong.phone} {...bind('contact_number')} onBlur={() => setWrong(w => ({ ...w, phone: checkPhone() }))} />
         <Input label="Occupation" {...bind('occupation')} />
         <Input label="Referred by" className="@sm:col-span-2" {...bind('referred_by')} />
         <Textarea label="Address" rows={2} className="@sm:col-span-2" {...bind('address')} />
       </div>
+      {duplicate && (
+        <Notice tone="warning" action={<Button size="sm" disabled={saving} onClick={() => save(true)}>Save anyway</Button>}>
+          <strong className="font-semibold">Possible duplicate.</strong> {duplicate.full_name}
+          {duplicate.contact_number && ` (${formatPhone(duplicate.contact_number)})`} has the same name or contact number. Check that this is a different person.
+        </Notice>
+      )}
       <div className="flex justify-end gap-2">
         <Button onClick={onCancel} disabled={saving}>Cancel</Button>
         <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Saving…' : 'Save details'}</Button>
@@ -163,7 +188,6 @@ export default function RecordOverview({ patient, history, consultations, age, c
               ['Occupation', patient.occupation],
               ['Referred by', patient.referred_by],
               ['Address', patient.address],
-              ...(patient.privacy_consent_at ? [['Consent signed', formatDate(patient.privacy_consent_at)]] : []),
             ].map(([label, value]) => (
               <div key={label} className={label === 'Address' ? 'col-span-2' : ''}>
                 <dt className="text-12 text-text-muted">{label}</dt>
@@ -172,6 +196,10 @@ export default function RecordOverview({ patient, history, consultations, age, c
             ))}
           </dl>
         )}
+      </Section>
+
+      <Section title="Data privacy consent">
+        <PatientConsent patient={patient} canEdit={canEdit} onSaved={onSaved} />
       </Section>
     </div>
   );

@@ -4,16 +4,18 @@ import { toast } from '../hooks/useToast';
 import { useChanged, useUnsaved } from '../hooks/useUnsaved';
 import { api } from '../lib/api';
 import { askUnsaved } from '../lib/unsaved';
+import { findDuplicate } from '../lib/duplicates';
 import { calcAge, formatPhone, localDay } from '../lib/format';
+import { birthError, PHONE_HINT, phoneError } from '../lib/inputRules';
 import type { Patient } from '../types/index';
 import ESignatureCanvas from './ESignatureCanvas';
+import { ConsentText } from './PatientConsent';
 import HistoryFields, { historyForm } from './HistoryFields';
 import { Avatar, Button, buttonClass, Input, Modal, Notice, Select, Tabs } from './ui';
 
 type Tab = 'general' | 'history' | 'consent';
 
 const EMPTY_FORM = { full_name: '', age: '', gender: '', date_of_birth: '', civil_status: '', address: '', contact_number: '', occupation: '', referred_by: '' };
-const digits = (value: string | null | undefined) => (value ?? '').replace(/\D/g, '');
 
 export default function AddPatientModal({ onClose, onSaved, onOpenExisting, initialName = '' }: {
   onClose: () => void;
@@ -31,6 +33,8 @@ export default function AddPatientModal({ onClose, onSaved, onOpenExisting, init
   const [signature, setSignature] = useState<string | null>(null);
   const [duplicate, setDuplicate] = useState<Patient | null>(null);
   const [nameError, setNameError] = useState('');
+  const [phoneProblem, setPhoneProblem] = useState<string | null>(null);
+  const [birthProblem, setBirthProblem] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -42,17 +46,6 @@ export default function AddPatientModal({ onClose, onSaved, onOpenExisting, init
   useUnsaved('patient', useChanged([form, history, photo?.preview, medicationPhoto?.name, signature]));
   const close = () => askUnsaved(onClose, 'patient');
 
-  // Same full name, or same contact number
-  const findDuplicate = async (): Promise<Patient | null> => {
-    const name = form.full_name.trim().toLowerCase();
-    if (name.length < 3) return null;
-    try {
-      const patients: Patient[] = await api('/api/patients');
-      return patients.find(p => p.full_name.toLowerCase() === name
-        || (digits(form.contact_number) !== '' && digits(p.contact_number) === digits(form.contact_number))) ?? null;
-    } catch { return null; } // the check is a help, it must not block saving
-  };
-
   const upload = async (path: string, field: string, file: File) => {
     const body = new FormData();
     body.append(field, file);
@@ -62,11 +55,14 @@ export default function AddPatientModal({ onClose, onSaved, onOpenExisting, init
 
   const save = async (evenIfDuplicate: boolean) => {
     if (!form.full_name.trim()) { setNameError('Patient name is required.'); setTab('general'); return; }
+    const wrong = [phoneError(form.contact_number), birthError(form.date_of_birth)];
+    setPhoneProblem(wrong[0]); setBirthProblem(wrong[1]);
+    if (wrong.some(Boolean)) { setTab('general'); return; }
     if (signature === 'unconfirmed') { setError('The signature is not confirmed. Click Confirm signature, or Clear to continue without it.'); setTab('consent'); return; }
     setSaving(true); setError('');
     try {
       if (!evenIfDuplicate) {
-        const found = await findDuplicate();
+        const found = await findDuplicate(form);
         setDuplicate(found);
         if (found) { setSaving(false); return; }
       }
@@ -111,13 +107,15 @@ export default function AddPatientModal({ onClose, onSaved, onOpenExisting, init
           <div className="grid gap-4 @md:grid-cols-2">
             <Input data-autofocus label="Patient name" placeholder="Dela Cruz, Juan Santos" className="@md:col-span-2" error={nameError} {...bind('full_name')}
               hint="Surname first, then a comma. The surname decides the cabinet."
-              onBlur={async () => { setNameError(form.full_name.trim() ? '' : 'Patient name is required.'); setDuplicate(await findDuplicate()); }} />
-            <Input label="Date of birth" type="date" max={localDay()} value={form.date_of_birth}
+              onBlur={async () => { setNameError(form.full_name.trim() ? '' : 'Patient name is required.'); setDuplicate(await findDuplicate(form)); }} />
+            <Input label="Date of birth" type="date" max={localDay()} value={form.date_of_birth} error={birthProblem}
+              onBlur={() => setBirthProblem(birthError(form.date_of_birth))}
               onChange={e => { const dob = e.target.value; setForm(f => ({ ...f, date_of_birth: dob, age: String(calcAge(dob) ?? '') })); }} />
-            <Input label="Age" type="number" min="0" hint="Fills in from the date of birth." {...bind('age')} />
+            <Input label="Age" type="number" min="0" hint={form.date_of_birth ? 'From the date of birth.' : 'Type it when the date of birth is not known.'} disabled={!!form.date_of_birth} {...bind('age')} />
             <Select label="Sex" {...bind('gender')}><option value="">Not stated</option><option>Male</option><option>Female</option><option>Other</option></Select>
             <Select label="Civil status" {...bind('civil_status')}><option value="">Not stated</option><option>Single</option><option>Married</option><option>Widowed</option><option>Separated</option></Select>
-            <Input label="Contact number" type="tel" {...bind('contact_number')} onBlur={async () => setDuplicate(await findDuplicate())} />
+            <Input label="Contact number" type="tel" hint={PHONE_HINT} error={phoneProblem} {...bind('contact_number')}
+              onBlur={async () => { setPhoneProblem(phoneError(form.contact_number)); setDuplicate(await findDuplicate(form)); }} />
             <Input label="Occupation" {...bind('occupation')} />
             <Input label="Address" className="@md:col-span-2" {...bind('address')} />
             <Input label="Referred by" className="@md:col-span-2" {...bind('referred_by')} />
@@ -135,10 +133,7 @@ export default function AddPatientModal({ onClose, onSaved, onOpenExisting, init
 
         {/* Stays in the page while hidden, so the signature is not lost */}
         <div hidden={tab !== 'consent'}>
-          <div className="rounded-panel border border-border bg-bg p-4 text-text-2">
-            <h3 className="mb-1 font-semibold text-text">Data privacy consent</h3>
-            <p>By signing below, the patient consents to the collection, use, and storage of their personal and medical information by ABC Clinic for the purpose of providing healthcare services. This information will be kept confidential and will not be shared with third parties without explicit consent, except as required by law.</p>
-          </div>
+          <ConsentText />
           <p className="mb-2 mt-4 text-13 font-medium">Patient or guardian signature (optional)</p>
           <ESignatureCanvas onConfirm={image => { setSignature(image); setError(''); }} onReset={() => { setSignature(null); setError(''); }} onDraw={() => setSignature('unconfirmed')} />
         </div>

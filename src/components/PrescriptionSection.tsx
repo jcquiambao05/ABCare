@@ -30,13 +30,17 @@ function PrescriptionForm({ title, initial, allergy, onSave, onCancel }: {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState<string | null>(null);
+  const [missing, setMissing] = useState<string | null>(null);
   const bind = (key: keyof Form) => ({ value: form[key], onChange: (e: { target: { value: string } }) => setForm(f => ({ ...f, [key]: e.target.value })) });
 
   useUnsaved('prescription', useChanged(form));
 
-  const save = async (allergyConfirmed = false) => {
+  const save = async (allergyConfirmed = false, missingConfirmed = allergyConfirmed) => {
     const trimmed = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v.trim()])) as Form;
     if (!trimmed.medication_name) { setError('Medicine name is required.'); return; }
+    const blank = [!trimmed.dosage && 'quantity', !trimmed.instructions && 'remarks'].filter(Boolean).join(' and ');
+    if (blank && !missingConfirmed) { setError(''); setMissing(blank); return; }
+    setMissing(null);
     setSaving(true); setError('');
     try { await onSave(trimmed, allergyConfirmed); }
     catch (err) {
@@ -62,6 +66,10 @@ function PrescriptionForm({ title, initial, allergy, onSave, onCancel }: {
         <Button onClick={onCancel} disabled={saving}>Cancel</Button>
         <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Saving…' : 'Save prescription'}</Button>
       </div>
+      {missing && (
+        <ConfirmDialog title={`Save without ${missing}?`} message={`The ${missing} will be blank on the printed prescription.`} confirmLabel="Save anyway" cancelLabel="Go back"
+          onCancel={() => setMissing(null)} onConfirm={() => save(false, true)} />
+      )}
       {conflict && (
         <ConfirmDialog danger busy={saving} title="This patient may be allergic" confirmLabel="Prescribe anyway" cancelLabel="Go back"
           message={`${conflict}. If you continue, your confirmation is saved in the audit log.`}

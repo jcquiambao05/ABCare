@@ -157,6 +157,20 @@ export const FAQ_DATA: FaqCategory[] = [
         ),
       },
       {
+        q: 'How do I collect the privacy consent of an existing patient?',
+        a: lines(
+          'Only staff can do this.',
+          '1. Open the patient record. On the Overview tab, go to Data privacy consent and click Collect signature.',
+          '2. Let the patient or guardian read the text and sign inside the box.',
+          '3. Click Confirm signature, then Save consent.',
+          'To see a saved signature, click View signature.',
+        ),
+      },
+      {
+        q: 'What does "Possible duplicate" mean?',
+        a: 'Another patient has the same name or contact number. Check that this is a different person. If it is, click Save anyway.',
+      },
+      {
         q: 'What information is in the History tab?',
         a: 'Past medical history, personal and social history, family history, maintenance medications and travel history. Consultations are in the Consults tab.',
       },
@@ -196,7 +210,7 @@ export const FAQ_DATA: FaqCategory[] = [
         a: lines(
           'Only staff can do this.',
           '1. Open the patient record and click Start consultation.',
-          '2. Fill in the vitals, the findings, and the assessment and plan.',
+          '2. Fill in the vitals, the findings, and the assessment and plan. At least one of them is needed.',
           '3. Click Save consultation.',
         ),
       },

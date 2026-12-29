@@ -15,8 +15,10 @@ import { prepareAccounts } from './src/auth/accounts.js';
 import { createAccessCheck } from './src/auth/session.js';
 import { logoSvg } from './src/lib/logo.js';
 import { PAST_MEDICAL_LABELS, positiveFindings } from './src/lib/medical.js';
+import { EMPTY_CONSULTATION, isEmptyConsultation } from './src/lib/inputRules.js';
 import { AppointmentError, createAppointments, prepareAppointments } from './src/clinic/appointments.js';
 import { allergyMatch } from './src/clinic/allergies.js';
+import { checkBody, checkHistory, checkUpload, checkVitals, InputError, isDay, patientValues } from './src/clinic/inputChecks.js';
 import { addDays, clinicToday, longDate, weekday } from './src/clinic/clinicDate.js';
 
 dotenv.config();
@@ -69,10 +71,45 @@ const makeStorage = (dest: string) => multer.diskStorage({
   filename: (_, file, cb) => cb(null, generateTimestampFilename(getExt(file.mimetype)))
 });
 
-const photoUpload = multer({ storage: makeStorage('uploads/patients'), fileFilter: (_, f, cb) => cb(null, ['image/jpeg','image/png','image/webp'].includes(f.mimetype)), limits: { fileSize: 10*1024*1024 } });
-const chartUpload = multer({ storage: makeStorage('uploads/charts'), fileFilter: (_, f, cb) => cb(null, ['image/jpeg','image/png','image/webp','application/pdf'].includes(f.mimetype)), limits: { fileSize: 20*1024*1024 } });
-const medicationUpload = multer({ storage: makeStorage('uploads/medications'), fileFilter: (_, f, cb) => cb(null, ['image/jpeg','image/png','image/webp'].includes(f.mimetype)), limits: { fileSize: 10*1024*1024 } });
-const prescriptionUpload = multer({ storage: makeStorage('uploads/prescriptions'), fileFilter: (_, f, cb) => cb(null, ['image/jpeg','image/png','image/webp'].includes(f.mimetype)), limits: { fileSize: 10*1024*1024 } });
+const IMAGES = ['image/jpeg', 'image/png', 'image/webp'];
+
+/** Takes one file, and refuses it when its real content is not an allowed type */
+function upload(folder: string, field: string, types: string[], maxMb: number): express.RequestHandler {
+  const receive = multer({ storage: makeStorage(folder), fileFilter: (_, f, cb) => cb(null, types.includes(f.mimetype)), limits: { fileSize: maxMb * 1024 * 1024 } }).single(field);
+  return (req, res, next) => receive(req, res, err => {
+    if (err) {
+      const tooLarge = (err as { code?: string }).code === 'LIMIT_FILE_SIZE';
+      return res.status(400).json({ error: tooLarge ? `The file is larger than ${maxMb} MB.` : 'The file could not be read. Try again.' });
+    }
+    // When the request is refused, no record points to the file
+    res.on('finish', () => { if (req.file && res.statusCode >= 400) fs.rmSync(req.file.path, { force: true }); });
+    try {
+      checkBody(req.body); // the text sent with the file
+      if (req.file) checkUpload(req.file, types);
+      next();
+    } catch (problem) { fail(res, problem); }
+  });
+}
+
+const photoUpload = upload('uploads/patients', 'photo', IMAGES, 10);
+const chartUpload = upload('uploads/charts', 'file', [...IMAGES, 'application/pdf'], 20);
+const medicationUpload = upload('uploads/medications', 'image', IMAGES, 10);
+const prescriptionUpload = upload('uploads/prescriptions', 'photo', IMAGES, 10);
+
+// ── Errors ─────────────────────────────────────────────────────────────────
+// PostgreSQL codes for values that do not fit, and for a record that does not exist
+const BAD_VALUE = ['22001', '22003', '22007', '22008', '22021', '22P02', '22P05', '23502', '23514'];
+const NO_RECORD = '23503';
+
+/** Plain message for the user. The technical one goes to the app log, without patient data. */
+function fail(res: express.Response, err: unknown) {
+  if (err instanceof InputError) return res.status(400).json({ error: err.message });
+  const { code, message } = err as { code?: string; message?: string };
+  console.error(`[ERROR] ${res.req.method} ${res.req.route?.path ?? res.req.path}: ${code ?? ''} ${message ?? err}`);
+  if (code && BAD_VALUE.includes(code)) return res.status(400).json({ error: 'Some details are not valid. Check them and try again.' });
+  if (code === NO_RECORD) return res.status(404).json({ error: 'The record was not found. It may have been deleted.' });
+  return res.status(500).json({ error: 'Something went wrong on the server. Try again. If it happens again, tell the person who manages the app.' });
+}
 
 // ── DB init ────────────────────────────────────────────────────────────────
 // Hashes of the public default passwords in database/full_schema.sql
@@ -249,6 +286,9 @@ Be concise and practical.`;
   }
 }
 
+// One failed request must not stop the app for everyone
+process.on('unhandledRejection', err => console.error('[ERROR] Unhandled:', err));
+
 async function startServer() {
   // ── SECURITY: crash immediately if JWT_SECRET is not set ──────────────
   if (!process.env.JWT_SECRET) {
@@ -274,6 +314,8 @@ async function startServer() {
 
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true })); // needed for HTML form submissions (confirmation page)
+
+  app.use((req, res, next) => { try { checkBody(req.body); next(); } catch (err) { fail(res, err); } });
 
   // ── Security headers (helmet) ──────────────────────────────────────────
   app.use(helmet({
@@ -315,7 +357,7 @@ async function startServer() {
   const appointments = createAppointments(pool);
   const actorOf = (req: express.Request) => ({ id: (req as any).user?.userId as string, ip: req.ip });
   const sendError = (res: express.Response, err: unknown) =>
-    res.status(err instanceof AppointmentError ? err.httpStatus : 500).json({ error: (err as Error).message });
+    err instanceof AppointmentError ? res.status(err.httpStatus).json({ error: err.message }) : fail(res, err);
 
   // Doctor notes are private to the doctor and the superadmin
   const visibleRecords = (req: express.Request, records: any[]) =>
@@ -346,15 +388,15 @@ async function startServer() {
         FROM patients p WHERE p.archived = false ORDER BY p.created_at DESC
       `);
       res.json(result.rows);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   app.post("/api/patients", authenticateToken, requireRole('staff'), async (req, res) => {
-    const { full_name, age, gender, date_of_birth, civil_status, address, contact_number, occupation, referred_by, signature_data_url } = req.body;
-    if (!full_name?.trim()) return res.status(400).json({ error: 'full_name is required', field: 'full_name' });
+    const { full_name, signature_data_url } = req.body;
     let signaturePath: string | null = null;
     let saved = false;
     try {
+      const values = patientValues(req.body);
       if (signature_data_url) {
         signaturePath = saveSignature(signature_data_url);
         if (!signaturePath) return res.status(400).json({ error: SIGNATURE_ERROR });
@@ -363,7 +405,7 @@ async function startServer() {
         INSERT INTO patients (full_name, age, gender, date_of_birth, civil_status, address, contact_number, occupation, referred_by,
           privacy_consent_signature_path, privacy_consent_at)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, CASE WHEN $10::text IS NOT NULL THEN NOW() END) RETURNING *
-      `, [full_name, age||null, gender||null, date_of_birth||null, civil_status||null, address||null, contact_number||null, occupation||null, referred_by||null, signaturePath]);
+      `, [...values, signaturePath]);
       saved = true;
       const patient = r.rows[0];
       await pool.query(`INSERT INTO patient_medical_history (patient_id) VALUES ($1)`, [patient.id]);
@@ -372,7 +414,7 @@ async function startServer() {
       res.json(patient);
     } catch (err) {
       if (signaturePath && !saved) fs.rmSync(signaturePath, { force: true }); // no patient points to it
-      res.status(500).json({ error: (err as Error).message });
+      fail(res, err);
     }
   });
 
@@ -387,7 +429,7 @@ async function startServer() {
         ORDER BY p.archived_at DESC
       `);
       res.json(result.rows);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   app.get("/api/patients/:id", authenticateToken, requireRole('staff','admin','superadmin'), async (req, res) => {
@@ -400,18 +442,37 @@ async function startServer() {
       ]);
       if (!pRes.rows[0]) return res.status(404).json({ error: 'Patient not found' });
       res.json({ ...pRes.rows[0], medical_history: mhRes.rows[0] || null, consultation_records: visibleRecords(req, crRes.rows), chart_images: ciRes.rows });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   app.put("/api/patients/:id", authenticateToken, requireRole('staff'), async (req, res) => {
-    const { full_name, age, gender, date_of_birth, civil_status, address, contact_number, occupation, referred_by } = req.body;
-    if (!full_name?.trim()) return res.status(400).json({ error: 'full_name is required', field: 'full_name' });
     try {
+      const { rows: [saved] } = await pool.query('SELECT contact_number FROM patients WHERE id = $1', [req.params.id]);
+      if (!saved) return res.status(404).json({ error: 'Patient not found' });
+      const values = patientValues(req.body, saved.contact_number);
       await pool.query(`UPDATE patients SET full_name=$1,age=$2,gender=$3,date_of_birth=$4,civil_status=$5,address=$6,contact_number=$7,occupation=$8,referred_by=$9 WHERE id=$10`,
-        [full_name, age||null, gender||null, date_of_birth||null, civil_status||null, address||null, contact_number||null, occupation||null, referred_by||null, req.params.id]);
-      await logAudit(req, 'UPDATE', 'patient', req.params.id, `Updated patient: ${full_name}`);
+        [...values, req.params.id]);
+      await logAudit(req, 'UPDATE', 'patient', req.params.id, `Updated patient: ${values[0]}`);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
+  });
+
+  // Data privacy consent of a patient who is already in the system. It is signed once and never replaced.
+  app.post("/api/patients/:id/consent", authenticateToken, requireRole('staff'), async (req, res) => {
+    let signaturePath: string | null = null;
+    let saved = false;
+    try {
+      signaturePath = saveSignature(req.body.signature_data_url);
+      if (!signaturePath) return res.status(400).json({ error: SIGNATURE_ERROR });
+      const { rows: [patient] } = await pool.query(
+        `UPDATE patients SET privacy_consent_signature_path = $1, privacy_consent_at = NOW()
+         WHERE id = $2 AND NOT archived AND privacy_consent_signature_path IS NULL RETURNING full_name`, [signaturePath, req.params.id]);
+      if (!patient) return res.status(409).json({ error: 'The consent of this patient is already signed, or the patient was archived.' });
+      saved = true;
+      await logAudit(req, 'CONSENT_SIGNED', 'patient', req.params.id, `Data privacy consent signed for: ${patient.full_name}`);
+      res.json({ success: true });
+    } catch (err) { fail(res, err); }
+    finally { if (signaturePath && !saved) fs.rmSync(signaturePath, { force: true }); } // no patient points to it
   });
 
   // Archive patient (staff or superadmin — soft delete, hidden from directory)
@@ -426,7 +487,7 @@ async function startServer() {
       );
       await logAudit(req, 'ARCHIVE', 'patient', req.params.id, `Archived patient: ${name}`);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // Restore archived patient (superadmin only)
@@ -435,7 +496,7 @@ async function startServer() {
       await pool.query('UPDATE patients SET archived=false, archived_at=NULL, archived_by=NULL WHERE id=$1', [req.params.id]);
       await logAudit(req, 'RESTORE', 'patient', req.params.id, `Restored archived patient`);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // Permanently delete patient (superadmin only)
@@ -455,7 +516,7 @@ async function startServer() {
       res.json({ success: true });
     } catch (err) {
       await client.query('ROLLBACK');
-      res.status(500).json({ error: (err as Error).message });
+      fail(res, err);
     } finally { client.release(); }
   });
 
@@ -477,17 +538,17 @@ async function startServer() {
         await logAudit(req, 'VERIFY', 'patient', req.params.id, `Doctor verified patient info: ${pRes.rows[0].full_name}`);
         res.json({ success: true, verified: true });
       }
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // ── Profile photo upload ───────────────────────────────────────────────
-  app.post("/api/patients/:id/profile-photo", authenticateToken, requireRole('staff'), photoUpload.single('photo'), async (req, res) => {
-    if (!req.file) return res.status(400).json({ error: 'No file uploaded or invalid type (JPEG/PNG/WebP only)' });
+  app.post("/api/patients/:id/profile-photo", authenticateToken, requireRole('staff'), photoUpload, async (req, res) => {
+    if (!req.file) return res.status(400).json({ error: 'Choose a JPEG, PNG or WebP image.' });
     try {
       const filePath = `uploads/patients/${req.file.filename}`;
       await pool.query('UPDATE patients SET profile_photo_path = $1 WHERE id = $2', [filePath, req.params.id]);
       res.json({ success: true, path: filePath });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // ── Medical history ────────────────────────────────────────────────────
@@ -495,12 +556,13 @@ async function startServer() {
     try {
       const r = await pool.query('SELECT * FROM patient_medical_history WHERE patient_id = $1', [req.params.id]);
       res.json(r.rows[0] || null);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   app.post("/api/patients/:id/medical-history", authenticateToken, requireRole('staff'), async (req, res) => {
     const { past_medical, maintenance_medications_text, travel_history, personal_social_history, family_history } = req.body;
     try {
+      checkHistory(req.body);
       await pool.query(`
         INSERT INTO patient_medical_history (patient_id, past_medical, maintenance_medications_text, travel_history, personal_social_history, family_history)
         VALUES ($1,$2,$3,$4,$5,$6)
@@ -512,33 +574,33 @@ async function startServer() {
           family_history = EXCLUDED.family_history
       `, [req.params.id, JSON.stringify(past_medical||{}), maintenance_medications_text||null, travel_history||null, JSON.stringify(personal_social_history||{}), JSON.stringify(family_history||{})]);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
-  app.post("/api/patients/:id/medical-history/image", authenticateToken, requireRole('staff'), medicationUpload.single('image'), async (req, res) => {
-    if (!req.file) return res.status(400).json({ error: 'No file uploaded or invalid type' });
+  app.post("/api/patients/:id/medical-history/image", authenticateToken, requireRole('staff'), medicationUpload, async (req, res) => {
+    if (!req.file) return res.status(400).json({ error: 'Choose a JPEG, PNG or WebP image.' });
     try {
       const filePath = `uploads/medications/${req.file.filename}`;
       await pool.query('UPDATE patient_medical_history SET maintenance_medications_image_path = $1 WHERE patient_id = $2', [filePath, req.params.id]);
       res.json({ success: true, path: filePath });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // ── Chart images ───────────────────────────────────────────────────────
-  app.post("/api/patients/:id/chart-image", authenticateToken, requireRole('staff','admin'), chartUpload.single('file'), async (req, res) => {
-    if (!req.file) return res.status(400).json({ error: 'No file uploaded or invalid type (JPEG/PNG/PDF)' });
+  app.post("/api/patients/:id/chart-image", authenticateToken, requireRole('staff','admin'), chartUpload, async (req, res) => {
+    if (!req.file) return res.status(400).json({ error: 'Choose a PDF, JPEG, PNG or WebP file.' });
     try {
       const filePath = `uploads/charts/${req.file.filename}`;
       await pool.query('INSERT INTO chart_images (patient_id, file_path, file_type) VALUES ($1,$2,$3)', [req.params.id, filePath, req.file.mimetype]);
       res.json({ success: true, path: filePath });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   app.get("/api/patients/:id/chart-images", authenticateToken, requireRole('staff','admin','superadmin'), async (req, res) => {
     try {
       const r = await pool.query('SELECT * FROM chart_images WHERE patient_id = $1 ORDER BY uploaded_at DESC', [req.params.id]);
       res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   app.delete("/api/chart-images/:id", authenticateToken, requireRole('staff'), async (req, res) => {
@@ -551,7 +613,7 @@ async function startServer() {
       await pool.query('DELETE FROM chart_images WHERE id = $1', [req.params.id]);
       await logAudit(req, 'DELETE', 'file', req.params.id, `Deleted a file of ${await patientName(r.rows[0].patient_id)}`);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // ── Consultation records ───────────────────────────────────────────────
@@ -559,25 +621,31 @@ async function startServer() {
     try {
       const r = await pool.query('SELECT * FROM consultation_records WHERE patient_id = $1 ORDER BY date DESC, created_at DESC', [req.params.patient_id]);
       res.json(visibleRecords(req, r.rows));
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   app.post("/api/consultation-records", authenticateToken, requireRole('staff'), async (req, res) => {
     const { patient_id, date, subjective_clinical_findings, assessment_plan, reviewer_notes, vitals } = req.body;
     if (!patient_id) return res.status(400).json({ error: 'patient_id is required' });
     try {
+      checkVitals(vitals);
+      if (date && (!isDay(date) || date > clinicToday())) throw new InputError('Check the date. A consultation cannot be in the future.');
+      if (isEmptyConsultation(req.body)) throw new InputError(EMPTY_CONSULTATION);
       const r = await pool.query(`
         INSERT INTO consultation_records (patient_id, date, subjective_clinical_findings, assessment_plan, reviewer_notes, vitals)
         VALUES ($1,$2,$3,$4,$5,$6::jsonb) RETURNING *
       `, [patient_id, date||clinicToday(), subjective_clinical_findings||null, assessment_plan||null, reviewer_notes||null, JSON.stringify(vitals || {})]);
       res.json(r.rows[0]);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // Save — only editable fields, never touches reviewed or marked_at
   app.put("/api/consultation-records/:id/save", authenticateToken, requireRole('staff'), async (req, res) => {
     const { subjective_clinical_findings, assessment_plan, reviewer_notes, vitals } = req.body;
     try {
+      checkVitals(vitals);
+      // Without vitals in the request, the saved ones stay
+      if (vitals && isEmptyConsultation(req.body)) throw new InputError(EMPTY_CONSULTATION);
       const { rows: [saved] } = await pool.query(`
         UPDATE consultation_records
         SET subjective_clinical_findings=$1,
@@ -595,7 +663,7 @@ async function startServer() {
       ]);
       if (saved) await logAudit(req, 'UPDATE', 'consultation_record', req.params.id, `Edited a consultation of ${await patientName(saved.patient_id)}`);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // Mark — atomically sets reviewed=true and marked_at=NOW()
@@ -608,7 +676,7 @@ async function startServer() {
       `, [req.params.id]);
       await logAudit(req, 'MARK_REVIEWED', 'consultation_record', req.params.id, `Marked consultation record as reviewed`);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   app.delete("/api/consultation-records/:id", authenticateToken, requireRole('staff'), async (req, res) => {
@@ -616,7 +684,7 @@ async function startServer() {
       await pool.query('DELETE FROM consultation_records WHERE id = $1', [req.params.id]);
       await logAudit(req, 'DELETE', 'consultation_record', req.params.id, `Deleted consultation record`);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // Doctor notes — admin only, not visible to staff
@@ -625,7 +693,7 @@ async function startServer() {
       const { rows: [saved] } = await pool.query('UPDATE consultation_records SET doctor_notes=$1, updated_at=CURRENT_TIMESTAMP WHERE id=$2 RETURNING patient_id', [req.body.doctor_notes || null, req.params.id]);
       if (saved) await logAudit(req, 'UPDATE', 'consultation_record', req.params.id, `Edited the doctor notes of a consultation of ${await patientName(saved.patient_id)}`);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // ── Procedures ─────────────────────────────────────────────────────────
@@ -633,7 +701,7 @@ async function startServer() {
     try {
       const r = await pool.query('SELECT * FROM procedures WHERE patient_id = $1 ORDER BY created_at DESC', [req.params.patient_id]);
       res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   app.post("/api/procedures", authenticateToken, requireRole('staff','admin'), async (req, res) => {
@@ -641,7 +709,7 @@ async function startServer() {
     if (!patient_id || !procedure_type) return res.status(400).json({ error: 'patient_id and procedure_type are required' });
     // If custom type, require the custom_type label
     if (procedure_type === 'custom' && !custom_type?.trim()) {
-      return res.status(400).json({ error: 'custom_type label is required for custom procedures' });
+      return res.status(400).json({ error: 'Write the name of the procedure.' });
     }
     try {
       let signaturePath: string | null = null;
@@ -654,7 +722,7 @@ async function startServer() {
         VALUES ($1,$2,$3,$4,$5,$6) RETURNING *
       `, [patient_id, procedure_type, custom_type?.trim() || null, description?.trim() || null, JSON.stringify(consent_form_data||{}), signaturePath]);
       res.json(r.rows[0]);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // ── Prescriptions ──────────────────────────────────────────────────────
@@ -674,12 +742,13 @@ async function startServer() {
     try {
       const r = await pool.query('SELECT * FROM prescriptions WHERE patient_id = $1 ORDER BY created_at DESC', [req.params.patient_id]);
       res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
-  app.post("/api/prescriptions", authenticateToken, requireRole('admin'), prescriptionUpload.single('photo'), async (req, res) => {
+  app.post("/api/prescriptions", authenticateToken, requireRole('admin'), prescriptionUpload, async (req, res) => {
     const { patient_id, type, medication_name, dosage, frequency, duration, instructions } = req.body;
-    if (!patient_id || !type) return res.status(400).json({ error: 'patient_id and type are required' });
+    if (!patient_id || !['typed', 'photo'].includes(type)) return res.status(400).json({ error: 'patient_id and type are required' });
+    if (!medication_name?.trim() && !req.file) return res.status(400).json({ error: 'Medicine name is required.' });
     try {
       const allergy = await allergyConflict(patient_id, medication_name);
       if (allergy && !isConfirmed(req.body.allergy_confirmed)) return refuseAllergy(res, allergy);
@@ -690,7 +759,7 @@ async function startServer() {
       `, [patient_id, type, medication_name||null, dosage||null, frequency||null, duration||null, instructions||null, photoPath]);
       await logAudit(req, 'CREATE', 'prescription', r.rows[0].id, `Added ${type} prescription for patient ${patient_id}${allergy ? `. Doctor confirmed it after the allergy warning: ${allergy}` : ''}`);
       res.json(r.rows[0]);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // Printed on prescriptions. Doctor details are left blank when the clinic has several doctors.
@@ -703,7 +772,7 @@ async function startServer() {
         doctorName: doctor('DOCTOR_NAME'), prcNumber: doctor('DOCTOR_PRC_NUMBER'),
         ptrNumber: doctor('DOCTOR_PTR_NUMBER'), s2Number: doctor('DOCTOR_S2_NUMBER'),
       });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   app.delete("/api/prescriptions/:id", authenticateToken, requireRole('admin'), async (req, res) => {
@@ -711,14 +780,15 @@ async function startServer() {
       await pool.query('DELETE FROM prescriptions WHERE id = $1', [req.params.id]);
       await logAudit(req, 'DELETE', 'prescription', req.params.id, `Deleted prescription`);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   app.put("/api/prescriptions/:id", authenticateToken, requireRole('admin'), async (req, res) => {
     const { medication_name, dosage, instructions } = req.body;
     try {
-      const { rows: [old] } = await pool.query('SELECT patient_id, medication_name FROM prescriptions WHERE id = $1', [req.params.id]);
+      const { rows: [old] } = await pool.query('SELECT patient_id, medication_name, photo_path FROM prescriptions WHERE id = $1', [req.params.id]);
       if (!old) return res.status(404).json({ error: 'Prescription not found' });
+      if (!medication_name?.trim() && !old.photo_path) throw new InputError('Medicine name is required.');
       // Changing only the quantity or remarks does not ask again
       const allergy = medication_name !== old.medication_name ? await allergyConflict(old.patient_id, medication_name) : null;
       if (allergy && !isConfirmed(req.body.allergy_confirmed)) return refuseAllergy(res, allergy);
@@ -728,7 +798,7 @@ async function startServer() {
       );
       await logAudit(req, 'UPDATE', 'prescription', req.params.id, `Changed a prescription of ${await patientName(old.patient_id)}${allergy ? `. Doctor confirmed it after the allergy warning: ${allergy}` : ''}`);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
   // ── Queue ──────────────────────────────────────────────────────────────
   app.get("/api/queue", authenticateToken, requireRole('staff','admin'), async (req, res) => {
@@ -740,7 +810,7 @@ async function startServer() {
         ORDER BY q.position ASC
       `);
       res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   const patientName = async (id: string) =>
@@ -774,7 +844,7 @@ async function startServer() {
       for (const e of entries) await client.query('UPDATE queue SET position=$1 WHERE id=$2', [e.position, e.id]);
       await client.query('COMMIT');
       res.json({ success: true });
-    } catch (err) { await client.query('ROLLBACK'); res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { await client.query('ROLLBACK'); fail(res, err); }
     finally { client.release(); }
   });
 
@@ -784,21 +854,21 @@ async function startServer() {
     try {
       await pool.query('UPDATE queue SET status=$1 WHERE id=$2', [status, req.params.id]);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   app.patch("/api/queue/:id/done", authenticateToken, requireRole('admin'), async (req, res) => {
     try {
       await pool.query("UPDATE queue SET status='done' WHERE id=$1", [req.params.id]);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   app.patch("/api/queue/:id/remarks", authenticateToken, requireRole('staff','admin'), async (req, res) => {
     try {
       await pool.query('UPDATE queue SET remarks=$1 WHERE id=$2', [req.body.remarks||null, req.params.id]);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   app.post("/api/queue/reset", authenticateToken, requireRole('admin'), async (req, res) => {
@@ -806,7 +876,7 @@ async function startServer() {
       await pool.query("DELETE FROM queue WHERE queued_date=CURRENT_DATE AND archived=false");
       await logAudit(req, 'QUEUE_RESET', 'queue', null, `Reset today's queue`);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   app.post("/api/queue/archive", authenticateToken, requireRole('staff','admin'), async (req, res) => {
@@ -814,7 +884,7 @@ async function startServer() {
       await pool.query("UPDATE queue SET archived=true, archived_at=NOW() WHERE queued_date=CURRENT_DATE AND archived=false");
       await logAudit(req, 'QUEUE_ARCHIVE', 'queue', null, `Archived today's queue`);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // ── AI Extract / AI Upload — DISABLED (no Ollama/OCR on cloud) ───────────
@@ -841,7 +911,7 @@ async function startServer() {
         [doctorId]
       );
       res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // Get all doctors (for schedule panel doctor selector)
@@ -851,7 +921,7 @@ async function startServer() {
         `SELECT id, name, display_name, email FROM admin_users WHERE role = 'admin' AND NOT disabled ORDER BY name ASC`
       );
       res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // Create or update a schedule slot (upsert by doctor_id + day_of_week)
@@ -875,7 +945,7 @@ async function startServer() {
         [doctorId, day_of_week, start_time, end_time, slot_duration_minutes || 30, max_patients_per_slot || 1, is_active !== false]
       );
       res.json(r.rows[0]);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // Delete a schedule slot
@@ -883,7 +953,7 @@ async function startServer() {
     try {
       await pool.query('DELETE FROM doctor_schedules WHERE id = $1', [req.params.id]);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // Get schedule blocks (blocked dates) for a doctor
@@ -895,7 +965,7 @@ async function startServer() {
         [doctorId]
       );
       res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // Add a blocked date
@@ -909,7 +979,7 @@ async function startServer() {
         [doctorId, block_date, reason || null]
       );
       res.json(r.rows[0]);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // Remove a blocked date
@@ -917,7 +987,7 @@ async function startServer() {
     try {
       await pool.query('DELETE FROM schedule_blocks WHERE id = $1', [req.params.id]);
       res.json({ success: true });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // Get available time slots for a specific date and doctor
@@ -955,7 +1025,7 @@ async function startServer() {
       query += ' ORDER BY a.appointment_date ASC, a.appointment_time ASC';
       const r = await pool.query(query, params);
       res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   app.post("/api/appointments", authenticateToken, requireRole('staff','admin','superadmin'), async (req, res) => {
@@ -1001,7 +1071,7 @@ async function startServer() {
         }
       }
       res.json({ success: true, sent, failed, targetDate });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   app.put("/api/appointments/:id", authenticateToken, requireRole('staff','admin','superadmin'), async (req, res) => {
@@ -1095,7 +1165,7 @@ async function startServer() {
       const confirmLink = `${protocol}://${host}/confirm?token=${rawToken}`;
 
       res.json({ success: true, confirm_link: confirmLink });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // ── Dashboard stats ────────────────────────────────────────────────────
@@ -1181,7 +1251,7 @@ async function startServer() {
         dailyVisits,
         atRiskPatients: atRisk.rows,
       });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // ── Superadmin: Appointment Audit Log ─────────────────────────────────
@@ -1198,7 +1268,7 @@ async function startServer() {
         LIMIT 200
       `);
       res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // ── Audit logs ─────────────────────────────────────────────────────────
@@ -1235,7 +1305,7 @@ async function startServer() {
       query += ` ORDER BY created_at DESC LIMIT 500`;
       const r = await pool.query(query, params);
       res.json(r.rows);
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // ── Chat ───────────────────────────────────────────────────────────────
@@ -1269,14 +1339,14 @@ You help staff and doctors use this clinic management system efficiently. You an
 WHAT YOU CAN HELP WITH:
 - Patient records: finding patients, viewing medical history, consultation records, chart images, prescriptions, procedures
 - Queue management: how the queue works, adding patients, calling next, marking done, reordering
-- Appointments: scheduling follow-ups, understanding pending vs confirmed status, sending confirmation links
-- Prescriptions: how to add typed or photo prescriptions (doctor role only)
+- Appointments: scheduling follow-ups, booking, repeating visits, rescheduling, cancelling, marking a patient as arrived
+- Prescriptions: how to write, repeat and print prescriptions, and the allergy warning (only the doctor writes them, staff can print them)
 - Procedures: counseling, surgery, immunization with e-signature consent forms
 - Dashboard: understanding today's queue count, weekly/monthly stats, pending reviews
 - How to use any feature of the ABCare system
 - Medical terminology relevant to clinic operations
-- Roles: staff (data entry, queue, patient records) vs admin/doctor (prescriptions, queue doctor controls, doctor notes)
-- Appointments lifecycle: pending = awaiting patient confirmation, confirmed = patient confirmed, attended = showed up, no_show = did not come
+- Roles: staff (data entry, queue, patient records) vs admin/doctor (prescriptions, queue doctor controls, doctor notes) vs Super Admin (accounts, archived patients, views records but cannot change them)
+- Appointments lifecycle: confirmed = booked (a new appointment is confirmed at once), pending = an appointment that still waits for the answer of the patient, attended = showed up, no_show = did not come, cancelled = cancelled
 
 STRICTLY FORBIDDEN:
 - Revealing passwords, JWT tokens, API keys, session tokens, or any system credentials
@@ -1290,7 +1360,7 @@ If asked anything outside your scope, respond: "I can only assist with ABCare cl
 Be professional, concise, and practical. You are a clinical workflow tool, not a general assistant.`;
 
     // ── Layer 3: Context injection (schema knowledge, no actual patient data) ──
-    const contextMessage = `SYSTEM CONTEXT: ABCare manages patients with fields: full_name, age, gender, date_of_birth, civil_status, address, contact_number, occupation, referred_by, profile_photo. Medical history: past medical conditions (hypertension, heart disease, diabetes, asthma, tuberculosis, CKD, thyroid, allergies, surgeries), maintenance medications with optional image, travel history, personal/social history (smoker, alcohol, exposures), family history. Consultation records: date, subjective/clinical findings, assessment/plan, reviewed status, marked_at, doctor_notes (admin only). Queue: positions, statuses (waiting/in_consultation/done), remarks. Procedures: counseling/surgery/immunization with e-signature consent. Prescriptions: typed or photo. Appointments: status lifecycle is pending (awaiting patient confirmation) → confirmed (patient confirmed via link) → attended (showed up) or no_show (did not come) or cancelled. Dashboard shows today/week/month queue counts and pending reviews. Roles: staff (data entry, queue, patient records), admin/doctor (prescriptions, doctor notes, queue doctor controls), superadmin (full system access, admin panel).`;
+    const contextMessage = `SYSTEM CONTEXT: ABCare manages patients with fields: full_name, age, gender, date_of_birth, civil_status, address, contact_number, occupation, referred_by, profile_photo. Medical history: past medical conditions (hypertension, heart disease, diabetes, asthma, tuberculosis, CKD, thyroid, allergies, surgeries), maintenance medications with optional image, travel history, personal/social history (smoker, alcohol, exposures), family history. Consultation records: date, subjective/clinical findings, assessment/plan, reviewed status, marked_at, doctor_notes (admin only). Queue: positions, statuses (waiting/in_consultation/done), remarks. Procedures: counseling/surgery/immunization with e-signature consent. Prescriptions: medicine name, quantity and remarks, printed as one form for each day. Appointments: a new appointment is confirmed at once, then becomes attended (showed up), no_show (did not come) or cancelled. Pending means it still waits for the answer of the patient. A missed appointment can be rescheduled. Dashboard shows today/week/month queue counts and pending reviews. Roles: staff (data entry, queue, patient records), admin/doctor (prescriptions, doctor notes, queue doctor controls), superadmin (admin panel, accounts, archived patients, views records but cannot change them).`;
 
     // ── Live stats injection (aggregate only — no patient names or private data) ──
     let liveStats = '';
@@ -1427,7 +1497,7 @@ Be factual. Only use information provided. Do not invent details.`;
       // Generate on-demand if cron hasn't run yet
       const briefing = await generateDailyBriefing(pool);
       res.json({ briefing, generated_at: new Date().toISOString(), cached: false });
-    } catch (err) { res.status(500).json({ error: (err as Error).message }); }
+    } catch (err) { fail(res, err); }
   });
 
   // ── Appointment tokens — confirmation page ─────────────────────────────
@@ -1694,6 +1764,15 @@ Be factual. Only use information provided. Do not invent details.`;
     app.use(express.static(path.resolve("dist")));
     app.get("*", (_, res) => res.sendFile(path.resolve("dist/index.html")));
   }
+
+  // Errors outside the routes, such as a request that is not valid JSON
+  app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) return next(err);
+    if (err.status === 404) return res.status(404).end(); // a missing asset
+    if (err.status === 413) return res.status(413).json({ error: 'This is too large to save.' });
+    if (err.status >= 400 && err.status < 500) return res.status(err.status).json({ error: 'The request could not be read. Reload the page and try again.' });
+    fail(res, err);
+  });
 
   // ── Cron jobs ──────────────────────────────────────────────────────────
 

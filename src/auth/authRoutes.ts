@@ -17,6 +17,9 @@ import {
 } from './session.js';
 import { freePlaces, googleAccount, GoogleSignInError, isAccountRole, isGoogleEmail, type AccountRole } from './accounts.js';
 import { passwordError } from '../lib/signInRules.js';
+import { escapeHtml } from '../lib/format.js';
+
+const SERVER_ERROR = 'Something went wrong on the server. Try again.';
 
 const router = Router();
 
@@ -47,7 +50,7 @@ async function sendOtpEmail(toEmail: string, otp: string, userName: string): Pro
             <span style="color:white;font-weight:bold;font-size:18px;">A</span>
           </div>
           <h2 style="color:#111827;margin:0 0 8px;">Password Reset Code</h2>
-          <p style="color:#6b7280;margin:0 0 24px;">Hi ${userName}, use this code to reset your ABCare password:</p>
+          <p style="color:#6b7280;margin:0 0 24px;">Hi ${escapeHtml(userName)}, use this code to reset your ABCare password:</p>
           <div style="background:#f0fdf4;border:2px solid #10b981;border-radius:12px;padding:20px;text-align:center;margin-bottom:24px;">
             <span style="font-size:36px;font-weight:800;letter-spacing:8px;color:#065f46;">${otp}</span>
           </div>
@@ -209,7 +212,7 @@ export default function initAuthRoutes(pool: Pool) {
 
     } catch (error) {
       console.error('Login error:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -247,7 +250,7 @@ export default function initAuthRoutes(pool: Pool) {
 
     } catch (error) {
       console.error('MFA verification error:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -315,7 +318,7 @@ export default function initAuthRoutes(pool: Pool) {
       res.json({ message: codeMessage });
     } catch (error) {
       console.error('Forgot password error:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -352,7 +355,7 @@ export default function initAuthRoutes(pool: Pool) {
       res.json({ message: 'Password updated successfully. You can now log in.' });
     } catch (error) {
       console.error('Reset password error:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -397,7 +400,7 @@ export default function initAuthRoutes(pool: Pool) {
 
     } catch (error) {
       console.error('Setup MFA error:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -446,7 +449,7 @@ export default function initAuthRoutes(pool: Pool) {
 
     } catch (error) {
       console.error('Enable MFA error:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -490,7 +493,7 @@ export default function initAuthRoutes(pool: Pool) {
 
     } catch (error) {
       console.error('Disable MFA error:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -556,7 +559,7 @@ export default function initAuthRoutes(pool: Pool) {
 
     } catch (error) {
       console.error('Get user error:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -580,7 +583,7 @@ export default function initAuthRoutes(pool: Pool) {
       );
       res.json({ success: true, preferences });
     } catch (error) {
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -595,7 +598,7 @@ export default function initAuthRoutes(pool: Pool) {
         registration_open: (staff_slots > 0 || admin_slots > 0)
       });
     } catch (error) {
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -674,7 +677,7 @@ export default function initAuthRoutes(pool: Pool) {
 
     } catch (error) {
       console.error('Signup error:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -703,7 +706,7 @@ export default function initAuthRoutes(pool: Pool) {
       res.json({ qrCode, secret: secret.base32 });
     } catch (error) {
       console.error('Signup MFA setup error:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -742,7 +745,7 @@ export default function initAuthRoutes(pool: Pool) {
       await finishSignIn(req, res, user);
     } catch (error) {
       console.error('Signup MFA verify error:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -765,7 +768,7 @@ export default function initAuthRoutes(pool: Pool) {
       await finishSignIn(req, res, user);
     } catch (error) {
       console.error('Skip MFA error:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -773,12 +776,12 @@ export default function initAuthRoutes(pool: Pool) {
   router.patch('/display-name', authenticateToken, async (req: Request, res: Response) => {
     const userId = (req as any).user.userId;
     const { display_name } = req.body;
-    if (!display_name?.trim()) return res.status(400).json({ error: 'display_name is required' });
+    if (!display_name?.trim()) return res.status(400).json({ error: 'Enter your name.' });
     try {
       await pool.query('UPDATE admin_users SET display_name = $1, name = $1 WHERE id = $2', [display_name.trim(), userId]);
       res.json({ success: true });
     } catch (error) {
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -800,7 +803,7 @@ export default function initAuthRoutes(pool: Pool) {
       // Only a lock that is still running
       res.json(result.rows.map(u => ({ ...u, locked_until: u.locked_until && new Date(u.locked_until) > new Date() ? u.locked_until : null })));
     } catch (error) {
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -824,7 +827,7 @@ export default function initAuthRoutes(pool: Pool) {
       if ((error as { code?: string }).code === '23503') {
         return res.status(409).json({ error: 'This doctor has saved clinic hours or blocked dates, so the account cannot be deleted. Disable it instead.' });
       }
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -846,7 +849,7 @@ export default function initAuthRoutes(pool: Pool) {
         await logAction(req, disabled ? 'DISABLE_ACCOUNT' : 'ENABLE_ACCOUNT', req.params.id, `${disabled ? 'Disabled' : 'Enabled'} account ${user.email}`);
         res.json({ success: true });
       } catch (error) {
-        res.status(500).json({ error: 'Internal server error' });
+        res.status(500).json({ error: SERVER_ERROR });
       }
     });
   }
@@ -871,7 +874,7 @@ export default function initAuthRoutes(pool: Pool) {
         await logAction(req, action, req.params.id, `${text} ${r.rows[0].email}`);
         res.json({ success: true });
       } catch (error) {
-        res.status(500).json({ error: 'Internal server error' });
+        res.status(500).json({ error: SERVER_ERROR });
       }
     });
   }
@@ -892,7 +895,7 @@ export default function initAuthRoutes(pool: Pool) {
       await logAction(req, 'CHANGE_PASSWORD', req.params.id, `Set a temporary password for ${r.rows[0].email}`);
       res.json({ success: true });
     } catch (error) {
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -901,7 +904,7 @@ export default function initAuthRoutes(pool: Pool) {
     try {
       res.json((await pool.query('SELECT email, role FROM google_allowed_emails ORDER BY added_at, email')).rows);
     } catch (error) {
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -916,7 +919,7 @@ export default function initAuthRoutes(pool: Pool) {
       await logAction(req, 'ADD_GOOGLE_EMAIL', null, `Allowed Google sign in for ${email} as ${role === 'admin' ? 'doctor' : 'staff'}`);
       res.status(201).json(r.rows[0]);
     } catch (error) {
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -927,7 +930,7 @@ export default function initAuthRoutes(pool: Pool) {
       await logAction(req, 'REMOVE_GOOGLE_EMAIL', null, `Removed Google sign in for ${r.rows[0].email}`);
       res.json({ success: true });
     } catch (error) {
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 
@@ -940,7 +943,7 @@ export default function initAuthRoutes(pool: Pool) {
       next();
     } catch (error) {
       console.error('Change password error:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   }, async (req: Request, res: Response) => {
     const { userId, finishing } = (req as any).user;
@@ -975,7 +978,7 @@ export default function initAuthRoutes(pool: Pool) {
       res.json({ success: true, message: 'Password changed successfully.' });
     } catch (error) {
       console.error('Change password error:', error);
-      res.status(500).json({ error: 'Internal server error' });
+      res.status(500).json({ error: SERVER_ERROR });
     }
   });
 

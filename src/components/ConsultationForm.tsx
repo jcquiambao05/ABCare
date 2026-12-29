@@ -2,9 +2,10 @@ import { useState } from 'react';
 import type { Vitals } from '../lib/medical';
 import { useChanged, useUnsaved } from '../hooks/useUnsaved';
 import { formatDate, localDay } from '../lib/format';
+import { bloodPressureQuestion, EMPTY_CONSULTATION, isEmptyConsultation } from '../lib/inputRules';
 import type { ConsultationRecord } from '../types/index';
 import { Tooltip, TOOLTIPS } from './Tooltip';
-import { Button, Input, Notice, Textarea } from './ui';
+import { Button, ConfirmDialog, Input, Notice, Textarea } from './ui';
 
 export type SavedConsultation = ConsultationRecord & { vitals?: Partial<Vitals> | null; doctor_notes?: string | null };
 
@@ -42,18 +43,28 @@ export default function ConsultationForm({ record, saving, error, onSave, onCanc
 
   useUnsaved('consultation', useChanged([date, findings, plan, vitals]));
 
-  const save = () => {
+  const [empty, setEmpty] = useState(false);
+  const [question, setQuestion] = useState<string | null>(null);
+
+  const save = (confirmed = false) => {
     const readings = Object.entries(vitals)
       .filter(([, value]) => value?.trim() && !Number.isNaN(Number(value)))
       .map(([key, value]) => [key, Number(value)]);
-    onSave({ date, subjective_clinical_findings: findings, assessment_plan: plan, vitals: readings.length ? Object.fromEntries(readings) : null });
+    const draft: ConsultationDraft = { date, subjective_clinical_findings: findings, assessment_plan: plan, vitals: readings.length ? Object.fromEntries(readings) : null };
+    const nothing = isEmptyConsultation(draft);
+    setEmpty(nothing);
+    if (nothing) return;
+    const doubt = bloodPressureQuestion(draft.vitals);
+    if (doubt && !confirmed) { setQuestion(doubt); return; }
+    setQuestion(null);
+    onSave(draft);
   };
 
   return (
     <form className="fade-in flex flex-col gap-4 rounded-card border border-accent p-4" onSubmit={e => { e.preventDefault(); save(); }}>
       <h3 className="text-15 font-semibold">{record ? `Edit consultation, ${formatDate(record.date)}` : 'New consultation'}</h3>
       {error && <Notice tone="danger">{error}</Notice>}
-      {!record && <Input type="date" label="Date" value={date} onChange={e => setDate(e.target.value)} required className="max-w-[240px]" />}
+      {!record && <Input type="date" label="Date" max={localDay()} value={date} onChange={e => setDate(e.target.value)} required className="max-w-[240px]" />}
       <fieldset>
         <legend className="mb-2 text-13 font-semibold">Vitals <span className="font-normal text-text-muted">(optional)</span></legend>
         <div className="grid grid-cols-2 gap-3 @md:grid-cols-3 @2xl:grid-cols-4">
@@ -68,10 +79,15 @@ export default function ConsultationForm({ record, saving, error, onSave, onCanc
         <Textarea label="Subjective and clinical findings" rows={4} value={findings} onChange={e => setFindings(e.target.value)} data-autofocus autoFocus />
         <Textarea label="Assessment and plan" rows={4} value={plan} onChange={e => setPlan(e.target.value)} />
       </div>
+      {empty && <Notice tone="danger">{EMPTY_CONSULTATION}</Notice>}
       <div className="flex justify-end gap-2">
         <Button onClick={onCancel} disabled={saving}>Cancel</Button>
         <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Saving…' : record ? 'Save changes' : 'Save consultation'}</Button>
       </div>
+      {question && (
+        <ConfirmDialog title="Check the blood pressure" message={question} confirmLabel="Save anyway" cancelLabel="Go back"
+          onCancel={() => setQuestion(null)} onConfirm={() => save(true)} />
+      )}
     </form>
   );
 }

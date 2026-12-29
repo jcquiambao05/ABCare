@@ -1,6 +1,6 @@
 # Security Audit
 
-Reviewed against the source code on 21 December 2026. This is a code review, not a penetration test.
+Reviewed against the source code on 21 December 2026, and updated on 30 December 2026 for the input checks. This is a code review, not a penetration test.
 
 **Result: do not use with real patient data until the open issues marked High are fixed.**
 
@@ -26,6 +26,10 @@ The first person to sign in to a default account sets its password and its authe
 | A password change did not end open sessions | Each password change ends all older sessions and unfinished sign ins of the account |
 | The superadmin could change clinical records | The server lets the superadmin view them only. Archive, restore and permanent delete stay |
 | A removed Google address returned after a restart in Docker | The list is kept in the database |
+| One request with a wrong value type, sent without signing in, stopped the app | The type and length of each text are checked first, and one failed request does not stop the app |
+| An uploaded file was accepted by its name and stated type | The content of the file must be a JPEG, PNG, WebP or PDF. Refused files are deleted |
+| Database error messages were shown to users | Users see a plain message. The technical message goes to the app log |
+| The name was not escaped in the password reset email | It is shown as text |
 | Nodemailer version with known vulnerabilities | Updated to version 10.6.11 |
 | Behind Nginx, all users shared one request limit | `TRUST_PROXY` sets the proxy address. The Ubuntu server script sets it. It is empty by default |
 | No automatic sign out after inactivity | The browser signs out after 15 minutes without activity, with a warning 1 minute before. The token itself still expires after 8 hours |
@@ -51,7 +55,8 @@ The first person to sign in to a default account sets its password and its authe
 * An account is locked for 15 minutes after 5 failed sign in attempts.
 * Password reset codes expire after 10 minutes, with 60 seconds between requests.
 * API routes check the user role on the server. The public routes are health, password reset and appointment confirmation.
-* Uploads are limited by file type and size.
+* Uploads are limited by file content and size.
+* Patient details, vitals and text lengths are checked on the server. Medical limits for vitals are not set yet. They need the approval of a doctor.
 * Google sign in is limited to listed email addresses.
 * React escapes text by default, and the source does not insert raw HTML into pages.
 * The session cookie is `SameSite=Strict`, and changes sent from another website are refused, so other websites cannot send requests as the user.
