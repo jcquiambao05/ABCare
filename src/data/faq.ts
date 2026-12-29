@@ -62,6 +62,10 @@ export const FAQ_DATA: FaqCategory[] = [
         a: 'Yes. When booking, set Repeat to Weekly, Monthly or Yearly. Every visit is added to the calendar until the end date, or for one year without one. Sundays, blocked days and full times are skipped and listed after booking.',
       },
       {
+        q: 'How do I move an appointment to another day or time?',
+        a: 'On the Appointments page, select the day. Open the menu of the appointment, choose Reschedule, pick the new date and time and click Save new time. A missed appointment becomes confirmed again. For a repeating appointment, only that visit moves. The patient gets no message about the change, so tell them the new time.',
+      },
+      {
         q: 'How do I cancel an appointment?',
         a: 'On the Appointments page, select the day. Open the menu of the appointment, choose Cancel appointment and confirm.',
       },

@@ -25,6 +25,7 @@ const ACTIONS: Record<string, { label: string; tone: StatusTone }> = {
   APPOINTMENT_CONFIRMED: { label: 'Appointment confirmed', tone: 'success' },
   APPOINTMENT_ATTENDED: { label: 'Appointment attended', tone: 'info' },
   APPOINTMENT_CANCELLED: { label: 'Appointment cancelled', tone: 'danger' },
+  APPOINTMENT_RESCHEDULED: { label: 'Appointment moved', tone: 'info' },
   APPOINTMENT_NO_SHOW: { label: 'No-show', tone: 'danger' },
   PROCEDURE_ADDED: { label: 'Procedure added', tone: 'info' },
   CONSENT_SIGNED: { label: 'Consent signed', tone: 'success' },

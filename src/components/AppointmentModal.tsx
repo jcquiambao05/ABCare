@@ -13,8 +13,10 @@ interface Props {
   patientId?: string;
   patientName?: string;
   defaultDate?: string;
+  /** An appointment to move. Only its date, time and doctor can be changed here. */
+  moving?: { id: string; date: string; time: string | null; doctorId: string | null };
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (date: string) => void;
 }
 
 interface PatientOption { id: string; full_name: string; }
@@ -41,9 +43,9 @@ function firstOpenDay(wanted?: string): string {
   return localDay(next);
 }
 
-export default function AppointmentModal({ patientId, patientName, defaultDate, onClose, onSaved }: Props) {
+export default function AppointmentModal({ patientId, patientName, defaultDate, moving, onClose, onSaved }: Props) {
   const [form, setForm] = useState({
-    title: 'Follow-up Consultation', date: firstOpenDay(defaultDate), time: '09:00',
+    title: 'Follow-up Consultation', date: firstOpenDay(moving?.date ?? defaultDate), time: moving ? moving.time?.slice(0, 5) ?? '' : '09:00',
     frequency: 'once' as Frequency, every: 1, endDate: '', notes: '',
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -68,7 +70,7 @@ export default function AppointmentModal({ patientId, patientName, defaultDate, 
 
   useEffect(() => {
     api('/api/doctors')
-      .then((list: Doctor[]) => { setDoctors(list); if (list.length === 1) setDoctorId(list[0].id); })
+      .then((list: Doctor[]) => { setDoctors(list); setDoctorId(list.length === 1 ? list[0].id : list.find(d => d.id === moving?.doctorId)?.id ?? ''); })
       .catch(() => { /* the time field works without the schedule */ });
   }, []);
 
@@ -126,6 +128,12 @@ export default function AppointmentModal({ patientId, patientName, defaultDate, 
 
     setSaving(true);
     try {
+      if (moving) {
+        await api(`/api/appointments/${moving.id}/reschedule`, { method: 'POST', body: JSON.stringify({ date: form.date, time: form.time || null, doctor_id: doctorId || null }) });
+        onSaved(form.date);
+        onClose();
+        return;
+      }
       const result = await api('/api/appointments', {
         method: 'POST',
         body: JSON.stringify({
@@ -140,7 +148,7 @@ export default function AppointmentModal({ patientId, patientName, defaultDate, 
           end_date: form.frequency !== 'once' && form.endDate ? form.endDate : null,
         }),
       });
-      onSaved();
+      onSaved(form.date);
       if (result.confirm_link) setConfirmLink(result.confirm_link);
       else if (result.skipped?.length) setBooked(result);
       else onClose();
@@ -164,10 +172,11 @@ export default function AppointmentModal({ patientId, patientName, defaultDate, 
   );
 
   return (
-    <Modal title="Book appointment" description={patientId ? patientName : undefined} onClose={close}
+    <Modal title={moving ? 'Reschedule appointment' : 'Book appointment'} onClose={close}
+      description={moving ? `${patientName}, now ${formatDate(moving.date)}${moving.time ? ` at ${formatTime(moving.time)}` : ''}` : patientId ? patientName : undefined}
       footer={<>
         <Button onClick={close} disabled={saving}>Cancel</Button>
-        <Button variant="primary" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Book appointment'}</Button>
+        <Button variant="primary" onClick={save} disabled={saving}>{saving ? 'Saving…' : moving ? 'Save new time' : 'Book appointment'}</Button>
       </>}>
       <div className="flex flex-col gap-4">
         {errors.general && <Notice tone="danger">{errors.general}</Notice>}
@@ -191,7 +200,7 @@ export default function AppointmentModal({ patientId, patientName, defaultDate, 
           </div>
         )}
 
-        <Input label="Title" value={form.title} error={errors.title} onChange={e => set({ title: e.target.value })} />
+        {!moving && <Input label="Title" value={form.title} error={errors.title} onChange={e => set({ title: e.target.value })} />}
         {doctors.length > 1 && (
           <Select label="Doctor" value={doctorId} error={errors.doctor}
             onChange={e => { setDoctorId(e.target.value); setErrors(({ doctor: _, ...rest }) => rest); }} hint={doctorId ? undefined : 'Select a doctor to see the free times.'}>
@@ -223,10 +232,12 @@ export default function AppointmentModal({ patientId, patientName, defaultDate, 
             </div>
           ) : <Input label="Time" type="time" value={form.time} onChange={e => set({ time: e.target.value })} hint={doctorId ? 'No schedule is set for this day, so any time can be booked.' : undefined} />}
 
-        <div className="flex flex-col gap-1.5">
-          <Label>Repeat</Label>
-          <Tabs label="Repeat" items={FREQUENCIES} value={form.frequency} onChange={frequency => set({ frequency })} />
-        </div>
+        {moving ? <p className="text-13 text-text-muted">Only this visit moves. The patient gets no message about the change, so tell them the new time.</p> : (
+          <div className="flex flex-col gap-1.5">
+            <Label>Repeat</Label>
+            <Tabs label="Repeat" items={FREQUENCIES} value={form.frequency} onChange={frequency => set({ frequency })} />
+          </div>
+        )}
         {form.frequency !== 'once' && (
           <div className="grid grid-cols-2 gap-3">
             <Input type="number" min={1} max={52} label={`Every (${FREQUENCIES.find(f => f.id === form.frequency)!.unit})`} value={form.every}
@@ -235,7 +246,7 @@ export default function AppointmentModal({ patientId, patientName, defaultDate, 
           </div>
         )}
         {form.frequency !== 'once' && !form.endDate && <p className="text-12 text-text-muted">Without an end date, visits are booked for one year.</p>}
-        <Textarea label="Notes (optional)" rows={2} value={form.notes} onChange={e => set({ notes: e.target.value })} />
+        {!moving && <Textarea label="Notes (optional)" rows={2} value={form.notes} onChange={e => set({ notes: e.target.value })} />}
       </div>
     </Modal>
   );

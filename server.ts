@@ -1032,6 +1032,17 @@ async function startServer() {
     } catch (err) { sendError(res, err); }
   });
 
+  // Move one appointment to another date or time
+  app.post("/api/appointments/:id/reschedule", authenticateToken, requireRole('staff','admin','superadmin'), async (req, res) => {
+    try {
+      const { move } = await appointments.reschedule(req.params.id, req.body, actorOf(req));
+      const { rows } = await pool.query(
+        'SELECT p.full_name FROM appointments a JOIN patients p ON p.id = a.patient_id WHERE a.id = $1', [req.params.id]);
+      await logAudit(req, 'APPOINTMENT_RESCHEDULED', 'appointment', req.params.id, `${rows[0]?.full_name || 'Unknown patient'}: ${move}`);
+      res.json({ success: true });
+    } catch (err) { sendError(res, err); }
+  });
+
   // Mark appointment as attended without the queue, also to correct one marked as missed
   app.patch("/api/appointments/:id/attend", authenticateToken, requireRole('staff','admin','superadmin'), async (req, res) => {
     try {
@@ -1212,7 +1223,7 @@ async function startServer() {
         'MARK_REVIEWED', 'DELETE',
         'QUEUE_ADD', 'QUEUE_REMOVE', 'QUEUE_RESET', 'QUEUE_ARCHIVE',
         'LOGIN', 'LOGOUT',
-        'APPOINTMENT_CONFIRMED', 'APPOINTMENT_ATTENDED', 'APPOINTMENT_CANCELLED', 'APPOINTMENT_NO_SHOW',
+        'APPOINTMENT_CONFIRMED', 'APPOINTMENT_ATTENDED', 'APPOINTMENT_CANCELLED', 'APPOINTMENT_NO_SHOW', 'APPOINTMENT_RESCHEDULED',
         'PROCEDURE_ADDED', 'CONSENT_SIGNED',
         'ACCOUNT_LOCKED', 'UNLOCK_ACCOUNT', 'APPROVE_ACCOUNT', 'RESET_MFA', 'ENABLE_MFA', 'DISABLE_MFA', 'SKIP_MFA',
         'CHANGE_PASSWORD', 'DISABLE_ACCOUNT', 'ENABLE_ACCOUNT', 'ADD_GOOGLE_EMAIL', 'REMOVE_GOOGLE_EMAIL',

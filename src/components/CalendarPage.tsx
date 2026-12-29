@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Bell, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Link2, List, Plus, XCircle } from 'lucide-react';
+import { Bell, CalendarClock, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Link2, List, Plus, XCircle } from 'lucide-react';
 import { toast } from '../hooks/useToast';
 import { api } from '../lib/api';
 import { formatDate, formatName, formatTime, localDay, photoUrl, plural, surnameOf } from '../lib/format';
@@ -12,6 +12,7 @@ import { Avatar, Button, Card, ConfirmDialog, EmptyState, FIELD, IconButton, Keb
 interface Appointment {
   id: string;
   patient_id: string;
+  doctor_id: string | null;
   patient_name: string;
   patient_phone: string | null;
   profile_photo_path: string | null;
@@ -82,6 +83,7 @@ export default function CalendarPage({ role }: { role: string | null }) {
   const [view, setView] = useState<'calendar' | 'schedule'>('calendar');
   const [dialog, setDialog] = useState<'book' | 'list' | 'reminders' | null>(null);
   const [cancelling, setCancelling] = useState<{ appointment: Appointment; following: boolean } | null>(null);
+  const [moving, setMoving] = useState<Appointment | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const canManage = role === 'admin' || role === 'superadmin';
@@ -117,6 +119,14 @@ export default function CalendarPage({ role }: { role: string | null }) {
     const next = new Date(year, monthIndex, 1);
     setMonth(next);
     setSelected(monthKey(next) === today.slice(0, 7) ? today : null);
+  };
+
+  /** Shows the day an appointment was moved to */
+  const showMoved = (date: string) => {
+    toast.success(`Appointment moved to ${formatDate(date)}.`);
+    if (date.slice(0, 7) === key) load();
+    else setMonth(new Date(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, 1)); // loads that month
+    setSelected(date);
   };
 
   const byDay = useMemo(() => {
@@ -252,6 +262,7 @@ export default function CalendarPage({ role }: { role: string | null }) {
                   {dayList.map(a => {
                     const menu: MenuItem[] = [
                       ...(a.status === 'pending' ? [{ label: 'New confirmation link', icon: Link2, onSelect: () => { newLink(a); } }] : []),
+                      ...(a.status !== 'attended' ? [{ label: 'Reschedule', icon: CalendarClock, onSelect: () => setMoving(a) }] : []),
                       { label: 'Cancel appointment', icon: XCircle, danger: true, onSelect: () => setCancelling({ appointment: a, following: false }) },
                       ...(a.series_id && (a.status === 'confirmed' || a.status === 'pending')
                         ? [{ label: 'Cancel this and later visits', icon: XCircle, danger: true, onSelect: () => setCancelling({ appointment: a, following: true }) }] : []),
@@ -289,6 +300,10 @@ export default function CalendarPage({ role }: { role: string | null }) {
       {dialog === 'book' && (
         <AppointmentModal defaultDate={view === 'calendar' && selected && !selectedClosed ? selected : undefined}
           onClose={() => setDialog(null)} onSaved={() => { load(); toast.success('Appointment saved.'); }} />
+      )}
+      {moving && (
+        <AppointmentModal patientId={moving.patient_id} patientName={moving.patient_name} onClose={() => setMoving(null)} onSaved={showMoved}
+          moving={{ id: moving.id, date: moving.appointment_date, time: moving.appointment_time, doctorId: moving.doctor_id }} />
       )}
       {dialog === 'list' && <MonthList title={`Appointments in ${monthName}`} appointments={appointments ?? []} onClose={() => setDialog(null)} />}
       {dialog === 'reminders' && (

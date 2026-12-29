@@ -282,6 +282,39 @@ export function createAppointments(pool: Pool, now: () => Date = () => new Date(
       if (status !== old.status) await applyStatus(db, id, old.status, status, actor);
     }),
 
+    /**
+     * Moves one visit to another date, time or doctor. The other visits of its series stay.
+     * A missed appointment is confirmed again. A new date gets its own SMS reminder.
+     */
+    reschedule: (id: string, input: { date?: string; time?: string | null; doctor_id?: string | null }, actor: Actor) => transaction(async db => {
+      const date = input.date ?? '';
+      const time = input.time?.slice(0, 5) || null;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) throw new AppointmentError(400, 'Choose a date.');
+      if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new AppointmentError(400, 'Choose a valid time.');
+      const old = await lock(db, id);
+      if (!['pending', 'confirmed', 'no_show'].includes(old.status)) {
+        throw new AppointmentError(400, `This appointment cannot be moved. Its status is ${old.status}.`);
+      }
+      const doctorId = await resolveDoctor(db, input.doctor_id ?? old.doctor_id, actor.id);
+      if (date === old.date && time === old.time && doctorId === old.doctor_id) throw new AppointmentError(400, 'Choose a different date or time.');
+      refusePast(date, time);
+      if (weekday(date) === 0) throw new AppointmentError(400, 'The clinic is closed on Sundays.');
+      if (doctorId) await claimSlot(db, doctorId, date, time, id);
+
+      const status = old.status === 'no_show' ? 'confirmed' : old.status;
+      await db.query(
+        `UPDATE appointments SET appointment_date = $2::date, appointment_time = $3, doctor_id = $4, status = $5, no_show_at = NULL,
+           sms_sent = sms_sent AND appointment_date = $2::date,
+           sms_sent_at = CASE WHEN appointment_date = $2::date THEN sms_sent_at END
+         WHERE id = $1`, [id, date, time, doctorId, status]);
+      const when = (d: string, t: string | null) => (t ? `${d} ${t}` : d);
+      const move = `Moved from ${when(old.date, old.time)} to ${when(date, time)}`;
+      await db.query(
+        `INSERT INTO appointment_status_log (appointment_id, old_status, new_status, changed_by, ip_address, change_reason)
+         VALUES ($1, $2, $3, $4, $5, $6)`, [id, old.status, status, actor.id, actor.ip ?? null, move]);
+      return { move };
+    }),
+
     /** Changes the status only when it is one of `from` now. Otherwise throws 400. */
     changeStatus: (id: string, from: AppointmentStatus[], to: AppointmentStatus, actor: Actor) => transaction(async db => {
       const { status } = await lock(db, id);

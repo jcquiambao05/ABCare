@@ -630,6 +630,15 @@ test('changes to accounts and records are in the audit log, which staff cannot o
   assert.doesNotMatch(JSON.stringify(logs), /SECRET|Test-Password/);
 });
 
+test('staff can reschedule an appointment, and the move is in the audit log', async () => {
+  const { rows: [a] } = await db.pool.query(`INSERT INTO appointments (patient_id, created_by, title, appointment_date, appointment_time, status) VALUES ('p2', 'staff-001', 'Visit', '2099-01-05', '09:00', 'confirmed') RETURNING id`);
+  const url = `/api/appointments/${a.id}/reschedule`;
+  assert.equal((await call('', 'POST', url, { date: '2099-01-06', time: '10:00' })).status, 401);
+  assert.equal((await call(STAFF, 'POST', url, { date: '2099-01-06', time: '10:00' })).status, 200);
+  const { data: logs } = await call(DOCTOR, 'GET', '/api/audit-logs');
+  assert.equal(logs.find((l: any) => l.entity_id === a.id).description, 'Test Two: Moved from 2099-01-05 09:00 to 2099-01-06 10:00');
+});
+
 test('sign up with an authenticator waits for approval, then needs the code', async () => {
   await db.pool.query(`DELETE FROM admin_users WHERE id NOT IN ('superadmin-001', 'staff-001', 'doctor-001')`);
   const password = 'Test-Password-1!';

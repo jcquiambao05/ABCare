@@ -189,3 +189,54 @@ test('an older database gets the doctor of its existing appointments', async () 
   assert.equal(rows[0].doctor_id, DOCTOR);
   assert.equal((await slot('09:00'))?.available, false);
 });
+
+const rowOf = async (id: string) => (await db.pool.query(
+  `SELECT appointment_date::text AS date, TO_CHAR(appointment_time, 'HH24:MI') AS time, status, notes, frequency, doctor_id, sms_sent FROM appointments WHERE id = $1`, [id])).rows[0];
+
+test('reschedule moves one visit, frees its old time and keeps the rest', async () => {
+  const a = await appointments.book({ patient_id: 'p1', appointment_date: DAY, appointment_time: '09:00', notes: 'Bring results', frequency: 'weekly', end_date: '2030-01-28' }, STAFF);
+  await db.pool.query('UPDATE appointments SET sms_sent = TRUE, sms_sent_at = NOW() WHERE id = $1', [a.id]);
+  await appointments.reschedule(a.id, { date: DAY, time: '09:30' }, STAFF);
+  assert.deepEqual(await rowOf(a.id), { date: DAY, time: '09:30', status: 'confirmed', notes: 'Bring results', frequency: 'weekly', doctor_id: DOCTOR, sms_sent: true });
+  assert.equal((await slot('09:00'))?.available, true);
+  assert.equal((await slot('09:30'))?.available, false);
+
+  await appointments.reschedule(a.id, { date: '2030-01-08', time: '15:00' }, STAFF); // no schedule on this day
+  const moved = await rowOf(a.id);
+  assert.deepEqual([moved.date, moved.time, moved.sms_sent], ['2030-01-08', '15:00', false]); // the new day gets a reminder
+  const { rows } = await db.pool.query('SELECT appointment_date::text AS d FROM appointments WHERE series_id = $1 AND id <> $2 ORDER BY 1', [a.series_id, a.id]);
+  assert.deepEqual(rows.map(r => r.d), ['2030-01-21', '2030-01-28']);
+  const { rows: [last] } = await db.pool.query('SELECT change_reason FROM appointment_status_log WHERE appointment_id = $1 ORDER BY id DESC LIMIT 1', [a.id]);
+  assert.equal(last.change_reason, `Moved from ${DAY} 09:30 to 2030-01-08 15:00`);
+});
+
+test('reschedule refuses taken, blocked, closed, past, unchanged and invalid times, and changes nothing', async () => {
+  const a = await book('09:00');
+  await book('09:30', 'p2');
+  const refused: [object, number][] = [
+    [{ date: DAY, time: '09:30' }, 409], [{ date: '2030-01-14', time: '09:00' }, 409], [{ date: DAY, time: '15:00' }, 409],
+    [{ date: '2030-01-06', time: '09:00' }, 400], [{ date: '2020-01-06', time: '09:00' }, 400], [{ date: DAY, time: '09:00:00' }, 400],
+    [{ time: '09:00' }, 400], [{ date: '2030-13-45' }, 400], [{ date: DAY, time: '99:99' }, 400], [{ date: DAY, time: '10:00', doctor_id: 'nobody' }, 400],
+  ];
+  for (const [input, httpStatus] of refused) await assert.rejects(appointments.reschedule(a.id, input, STAFF), { httpStatus }, JSON.stringify(input));
+  const row = await rowOf(a.id);
+  assert.deepEqual([row.date, row.time], [DAY, '09:00']);
+  await assert.rejects(appointments.reschedule('none', { date: DAY, time: '10:00' }, STAFF), { httpStatus: 404 });
+});
+
+test('a missed appointment is confirmed again when it moves, but an attended or cancelled one stays', async () => {
+  const a = await book('09:00');
+  for (const status of ['attended', 'cancelled']) {
+    await db.pool.query('UPDATE appointments SET status = $2 WHERE id = $1', [a.id, status]);
+    await assert.rejects(appointments.reschedule(a.id, { date: DAY, time: '10:00' }, STAFF), { httpStatus: 400 });
+  }
+  await db.pool.query(`UPDATE appointments SET status = 'no_show', no_show_at = NOW() WHERE id = $1`, [a.id]);
+  await appointments.reschedule(a.id, { date: DAY, time: '10:00' }, STAFF);
+  assert.equal((await rowOf(a.id)).status, 'confirmed');
+});
+
+test('two moves to the same time at the same moment: only one succeeds', async () => {
+  const [a, b] = [await book('09:00'), await book('09:30', 'p2')];
+  const results = await Promise.allSettled([a, b].map(x => appointments.reschedule(x.id, { date: DAY, time: '10:00' }, STAFF)));
+  assert.deepEqual(results.map(r => r.status).sort(), ['fulfilled', 'rejected']);
+});
