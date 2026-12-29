@@ -34,7 +34,7 @@ function Faq() {
                     <span className="flex-1">{i.q}</span>
                     <ChevronDown aria-hidden className="size-4 shrink-0 text-text-muted transition-transform duration-150 group-open:rotate-180" />
                   </summary>
-                  <p className="px-4 pb-4 text-text-2">{i.a}</p>
+                  <p className="whitespace-pre-line px-4 pb-4 text-text-2">{i.a}</p>
                 </details>
               ))}
             </div>

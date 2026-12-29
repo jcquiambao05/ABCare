@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Ban, BookOpen, Check, ClipboardList, KeyRound, LockOpen, Mail, Pencil, Plus, ShieldOff, Trash2, UserCheck, UserX, X } from 'lucide-react';
+import { Ban, Check, ClipboardList, KeyRound, LockOpen, Mail, Plus, ShieldOff, UserCheck, UserX, X } from 'lucide-react';
 import { toast } from '../hooks/useToast';
-import { useChanged, useUnsaved } from '../hooks/useUnsaved';
 import { api } from '../lib/api';
-import { askUnsaved } from '../lib/unsaved';
 import { formatDate, formatDateTime, formatName, plural } from '../lib/format';
 import { passwordError } from '../lib/signInRules';
 import ArchivedPatients from './ArchivedPatients';
 import { PasswordChecklist, PasswordInput } from './AuthFields';
-import { Avatar, Button, Card, ConfirmDialog, EmptyState, IconButton, Input, KebabMenu, LoadError, Modal, RowsSkeleton, Select, StatusPill, Table, Tabs, Td, Textarea, Th, Tr, type StatusTone } from './ui';
+import { Avatar, Button, Card, ConfirmDialog, EmptyState, IconButton, Input, KebabMenu, LoadError, Modal, RowsSkeleton, Select, StatusPill, Table, Tabs, Td, Th, Tr, type StatusTone } from './ui';
 import { useDialog } from './ui/useDialog';
 
 interface UserAccount {
@@ -34,7 +32,6 @@ interface StatusLogEntry {
   changed_at: string;
   change_reason: string | null;
 }
-interface FaqEntry { id: string; category: string; question: string; answer: string; sort_order: number; }
 
 const ROLES: Record<string, { label: string; tone: StatusTone }> = {
   superadmin: { label: 'Super Admin', tone: 'warning' },
@@ -249,66 +246,9 @@ function AppointmentHistory() {
   );
 }
 
-function FaqEntries() {
-  const { items: entries, failed, load } = useList<FaqEntry>('/api/faq?limit=100');
-  const { busy, run } = useAction();
-  const [form, setForm] = useState<Omit<FaqEntry, 'id'> & { id?: string } | null>(null);
-  const [deleting, setDeleting] = useState<FaqEntry | null>(null);
-  useUnsaved('faq', useChanged(form));
-  const closeForm = () => askUnsaved(() => setForm(null), 'faq');
-
-  const save = async (e: FormEvent) => {
-    e.preventDefault();
-    const { id, ...fields } = form!;
-    const saved = await run(() => api(id ? `/api/faq/${id}` : '/api/faq', { method: id ? 'PUT' : 'POST', body: JSON.stringify({ ...fields, ...(id ? { is_active: true } : {}), is_draft: false }) }), 'The question was saved.');
-    if (saved) { setForm(null); load(); }
-  };
-
-  return (
-    <>
-      <Heading title="FAQ entries" note={entries && plural(entries.length, 'question')}
-        action={<Button variant="primary" disabled={!entries} onClick={() => setForm({ category: '', question: '', answer: '', sort_order: entries!.length + 1 })}><Plus /> Add question</Button>} />
-      <Card>
-        {failed ? <LoadError what="FAQ entries" onRetry={load} /> : !entries ? <RowsSkeleton />
-          : !entries.length ? <EmptyState icon={BookOpen} title="No questions yet" /> : (
-            <ul>
-              {entries.map(f => (
-                <li key={f.id} className="flex items-start gap-3 border-b border-border-subtle px-5 py-3 last:border-b-0">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-12 text-text-muted">{f.category}</p>
-                    <p className="font-medium">{f.question}</p>
-                    <p className="line-clamp-2 text-13 text-text-3">{f.answer}</p>
-                  </div>
-                  <KebabMenu size="sm" label={`Actions for ${f.question}`} items={[
-                    { label: 'Edit', icon: Pencil, onSelect: () => setForm({ id: f.id, category: f.category, question: f.question, answer: f.answer, sort_order: f.sort_order }) },
-                    { label: 'Delete', icon: Trash2, danger: true, onSelect: () => setDeleting(f) },
-                  ]} />
-                </li>
-              ))}
-            </ul>
-          )}
-      </Card>
-      {form && (
-        <Modal title={form.id ? 'Edit question' : 'Add question'} onClose={closeForm}
-          footer={<><Button onClick={closeForm}>Cancel</Button><Button type="submit" form="faq-form" variant="primary" disabled={busy}>Save</Button></>}>
-          <form id="faq-form" onSubmit={save} className="flex flex-col gap-4">
-            <Input data-autofocus required label="Category" placeholder="Queue, Appointments, Patient records" value={form.category} onChange={e => setForm({ ...form, category: e.target.value })} />
-            <Input required label="Question" value={form.question} onChange={e => setForm({ ...form, question: e.target.value })} />
-            <Textarea required label="Answer" rows={5} value={form.answer} onChange={e => setForm({ ...form, answer: e.target.value })} />
-          </form>
-        </Modal>
-      )}
-      {deleting && (
-        <ConfirmDialog danger busy={busy} title="Delete this question?" confirmLabel="Delete" message={deleting.question} onCancel={() => setDeleting(null)}
-          onConfirm={async () => { if (await run(() => api(`/api/faq/${deleting.id}`, { method: 'DELETE' }), 'The question was deleted.')) load(); setDeleting(null); }} />
-      )}
-    </>
-  );
-}
-
 /** Super Admin only. Covers the whole app until it is closed. */
 export default function AdminPanel({ onClose, onPatientsChanged }: { onClose: () => void; onPatientsChanged: () => void }) {
-  const [tab, setTab] = useState<'users' | 'archive' | 'google' | 'appointments' | 'faq'>('users');
+  const [tab, setTab] = useState<'users' | 'archive' | 'google' | 'appointments'>('users');
   const { panelRef, onKeyDown } = useDialog(onClose);
   return (
     <div ref={panelRef} role="dialog" aria-modal="true" aria-label="Admin panel" tabIndex={-1} onKeyDown={onKeyDown}
@@ -323,7 +263,6 @@ export default function AdminPanel({ onClose, onPatientsChanged }: { onClose: ()
           { id: 'archive', label: 'Archived patients' },
           { id: 'google', label: 'Google sign in' },
           { id: 'appointments', label: 'Appointment changes' },
-          { id: 'faq', label: 'FAQ entries' },
         ]} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
@@ -332,7 +271,6 @@ export default function AdminPanel({ onClose, onPatientsChanged }: { onClose: ()
           {tab === 'archive' && <><Heading title="Archived patients" note="Hidden from staff and doctors until restored" /><ArchivedPatients onChanged={onPatientsChanged} /></>}
           {tab === 'google' && <GoogleAccess />}
           {tab === 'appointments' && <AppointmentHistory />}
-          {tab === 'faq' && <FaqEntries />}
         </div>
       </div>
     </div>

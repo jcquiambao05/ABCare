@@ -50,7 +50,7 @@ The first person to sign in to a default account sets its password and its authe
 * Passwords are hashed with bcrypt, 12 rounds.
 * An account is locked for 15 minutes after 5 failed sign in attempts.
 * Password reset codes expire after 10 minutes, with 60 seconds between requests.
-* API routes check the user role on the server. The public routes are health, FAQ, password reset and appointment confirmation.
+* API routes check the user role on the server. The public routes are health, password reset and appointment confirmation.
 * Uploads are limited by file type and size.
 * Google sign in is limited to listed email addresses.
 * React escapes text by default, and the source does not insert raw HTML into pages.
