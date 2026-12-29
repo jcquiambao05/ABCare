@@ -34,6 +34,10 @@ const ACTIONS: Record<string, { label: string; tone: StatusTone }> = {
   RESET_MFA: { label: 'Authenticator reset', tone: 'warning' },
   ENABLE_MFA: { label: 'Authenticator turned on', tone: 'success' },
   DISABLE_MFA: { label: 'Authenticator turned off', tone: 'warning' },
+  DISABLE_ACCOUNT: { label: 'Account disabled', tone: 'warning' },
+  ENABLE_ACCOUNT: { label: 'Account enabled', tone: 'success' },
+  ADD_GOOGLE_EMAIL: { label: 'Google address added', tone: 'success' },
+  REMOVE_GOOGLE_EMAIL: { label: 'Google address removed', tone: 'warning' },
   SKIP_MFA: { label: 'Signed in without authenticator', tone: 'warning' },
 };
 const actionOf = (action: string) => ACTIONS[action] ?? { label: action.replace(/_/g, ' ').toLowerCase(), tone: 'neutral' as const };

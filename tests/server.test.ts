@@ -10,6 +10,7 @@ import { after, before, test } from 'node:test';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import speakeasy from 'speakeasy';
+import { freePlaces, googleAccount, GoogleSignInError, prepareAccounts } from '../src/auth/accounts.js';
 import { startTestDb } from './testDb.js';
 
 const JWT_SECRET = 'test-secret-that-is-longer-than-32-characters';
@@ -84,7 +85,7 @@ before(async () => {
     cwd: folder,
     env: {
       PATH: process.env.PATH, NODE_ENV: 'production', TZ: 'Asia/Manila', PORT: String(port), DATABASE_URL: db.url, JWT_SECRET,
-      SESSION_SECRET: JWT_SECRET, CLINIC_ADDRESS: 'Test address', DOCTOR_PRC_NUMBER: 'TEST-1', TRUST_PROXY: 'loopback',
+      SESSION_SECRET: JWT_SECRET, CLINIC_ADDRESS: 'Test address', DOCTOR_PRC_NUMBER: 'TEST-1', GOOGLE_ALLOWED_EMAILS: ' Old@Test.local,,old@test.local', TRUST_PROXY: 'loopback',
       EMAIL_HOST: '127.0.0.1', EMAIL_PORT: String((smtp.address() as AddressInfo).port), EMAIL_USER: 'test', EMAIL_PASS: 'test',
       OLLAMA_HOST: `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`,
     },
@@ -404,6 +405,145 @@ test('an account locked after 5 wrong passwords can be unlocked by the Super Adm
   assert.equal((await login('Test-Password-2!')).status, 200);
 });
 
+test('the Super Admin views clinical records but cannot change them', async () => {
+  await db.pool.query(`INSERT INTO patients (id, full_name) VALUES ('view-1', 'Test View')`);
+  await db.pool.query(`INSERT INTO consultation_records (id, patient_id) VALUES ('view-c', 'view-1')`);
+  for (const url of ['patients/view-1', 'patients/view-1/medical-history', 'consultation-records/view-1', 'procedures/view-1', 'prescriptions/view-1', 'queue', 'dashboard/stats']) {
+    assert.equal((await call(SUPERADMIN, 'GET', `/api/${url}`)).status, 200, url);
+  }
+  const changes: [string, string, unknown?][] = [
+    ['POST', 'patients', { full_name: 'Test No' }], ['PUT', 'patients/view-1', { full_name: 'Test No' }], ['PATCH', 'patients/view-1/verify'],
+    ['POST', 'patients/view-1/medical-history', {}], ['POST', 'patients/view-1/chart-image'], ['DELETE', 'chart-images/x'],
+    ['POST', 'consultation-records', { patient_id: 'view-1' }], ['PUT', 'consultation-records/view-c/save', {}], ['PUT', 'consultation-records/view-c/mark'],
+    ['PATCH', 'consultation-records/view-c/doctor-notes', {}], ['DELETE', 'consultation-records/view-c'],
+    ['POST', 'procedures', { patient_id: 'view-1', procedure_type: 'checkup' }], ['POST', 'prescriptions', { patient_id: 'view-1', type: 'typed' }],
+    ['PUT', 'prescriptions/x', {}], ['DELETE', 'prescriptions/x'], ['POST', 'queue', { patient_id: 'view-1' }], ['POST', 'queue/reset'],
+  ];
+  for (const [method, url, body] of changes) assert.equal((await call(SUPERADMIN, method, `/api/${url}`, body)).status, 403, `${method} ${url}`);
+  assert.equal((await call(SUPERADMIN, 'DELETE', '/api/patients/view-1')).status, 200);
+  assert.equal((await call(SUPERADMIN, 'POST', '/api/patients/view-1/restore')).status, 200);
+});
+
+const account = async (id: string, role = 'staff', password = 'Test-Password-1!') => {
+  await db.pool.query(`INSERT INTO admin_users (id, email, name, password_hash, role, mfa_skipped) VALUES ($1, $1 || '@test.local', 'Temp', $2, $3, TRUE)`, [id, await bcrypt.hash(password, 4), role]);
+};
+let signInAddress = 1;
+const signIn = async (id: string, password = 'Test-Password-1!') => {
+  const res = await post('/api/auth/login', { email: `${id}@test.local`, password }, { 'X-Forwarded-For': `198.51.100.${signInAddress++}` });
+  return { status: res.status, token: res.headers.get('set-cookie')?.split(';')[0].split('=')[1] ?? '', data: await res.json() as any };
+};
+const works = async (token: string) => (await call(token, 'GET', '/api/auth/me')).status === 200;
+
+test('a disabled account has no access and frees its place, and enabling needs a free place', async () => {
+  await db.pool.query(`DELETE FROM admin_users WHERE id LIKE 'temp-%'`);
+  await account('off-1');
+  const { token } = await signIn('off-1');
+  assert.equal((await freePlaces(db.pool)).staff, 0);
+  assert.equal((await call(STAFF, 'PATCH', '/api/auth/users/off-1/disable')).status, 403);
+  assert.equal((await call(SUPERADMIN, 'PATCH', '/api/auth/users/superadmin-001/disable')).status, 400);
+  assert.equal((await call(SUPERADMIN, 'PATCH', '/api/auth/users/off-1/disable')).status, 200);
+  assert.equal(await works(token), false);
+  const refused = await signIn('off-1');
+  assert.deepEqual([refused.status, refused.token], [403, '']);
+  assert.match(refused.data.error, /disabled/);
+  assert.equal((await freePlaces(db.pool)).staff, 1);
+
+  await account('off-2');
+  const full = await call(SUPERADMIN, 'PATCH', '/api/auth/users/off-1/enable');
+  assert.equal(full.status, 409);
+  assert.match(full.data.error, /staff places are in use/);
+  await db.pool.query(`DELETE FROM admin_users WHERE id = 'off-2'`);
+  assert.equal((await call(SUPERADMIN, 'PATCH', '/api/auth/users/off-1/enable')).status, 200);
+  assert.equal(await works(token), false); // the old session stays ended
+  assert.equal(await works((await signIn('off-1')).token), true);
+  await db.pool.query(`DELETE FROM admin_users WHERE id = 'off-1'`);
+});
+
+test('a doctor with clinic hours cannot be deleted, and a disabled doctor cannot be booked', async () => {
+  await account('off-3', 'admin');
+  await db.pool.query(`INSERT INTO doctor_schedules (doctor_id, day_of_week, start_time, end_time) VALUES ('off-3', 1, '09:00', '10:00')`);
+  const refused = await call(SUPERADMIN, 'DELETE', '/api/auth/users/off-3');
+  assert.equal(refused.status, 409);
+  assert.match(refused.data.error, /Disable it instead/);
+  const doctors = async () => (await call(STAFF, 'GET', '/api/doctors')).data.map((d: any) => d.id);
+  assert.ok((await doctors()).includes('off-3'));
+  assert.equal((await call(SUPERADMIN, 'PATCH', '/api/auth/users/off-3/disable')).status, 200);
+  assert.ok(!(await doctors()).includes('off-3'));
+  assert.equal((await call(STAFF, 'POST', '/api/appointments', { patient_id: 'p2', doctor_id: 'off-3', appointment_date: '2099-01-05' })).status, 400);
+});
+
+test('a password change ends other sessions and unfinished sign ins, but not the one that made it', async () => {
+  await account('pass-1');
+  const [here, other] = [await signIn('pass-1'), await signIn('pass-1')];
+  await db.pool.query(`UPDATE admin_users SET mfa_skipped = FALSE WHERE id = 'pass-1'`);
+  const { setupToken } = (await signIn('pass-1')).data;
+  const res = await post('/api/auth/change-password', { currentPassword: 'Test-Password-1!', newPassword: 'Test-Password-2!' }, { Cookie: `abccare_session=${here.token}` });
+  assert.equal(res.status, 200);
+  assert.equal(await works(res.headers.get('set-cookie')!.split(';')[0].split('=')[1]), true);
+  assert.equal(await works(here.token), false);
+  assert.equal(await works(other.token), false);
+  assert.equal((await post('/api/auth/skip-mfa', { setupToken })).status, 401);
+});
+
+test('a password set by the Super Admin is temporary and ends open sessions', async () => {
+  await account('pass-2');
+  const { token } = await signIn('pass-2');
+  assert.equal((await call(SUPERADMIN, 'PATCH', '/api/auth/users/superadmin-001/reset-password', { newPassword: 'Test-Password-2!' })).status, 400);
+  assert.equal((await call(SUPERADMIN, 'PATCH', '/api/auth/users/pass-2/reset-password', { newPassword: 'Test-Password-2!' })).status, 200);
+  assert.equal(await works(token), false);
+  const next = await signIn('pass-2', 'Test-Password-2!');
+  assert.equal(next.token, '');
+  assert.equal(next.data.mustChangePassword, true);
+  const change = () => post('/api/auth/change-password', { currentPassword: 'Test-Password-2!', newPassword: 'Test-Password-3!' }, { Authorization: `Bearer ${next.data.token}` });
+  const done = await change();
+  assert.equal(done.status, 200);
+  assert.equal(await works(done.headers.get('set-cookie')!.split(';')[0].split('=')[1]), true);
+  assert.equal((await change()).status, 401); // the step works once
+});
+
+test('a password reset by email code ends open sessions', async () => {
+  await account('pass-3');
+  const { token } = await signIn('pass-3');
+  const before = emails.length;
+  assert.equal((await forgot('pass-3@test.local', '203.0.113.9')).status, 200);
+  for (let i = 0; i < 40 && emails.length === before; i++) await new Promise(r => setTimeout(r, 50));
+  const otp = /reset code is: (\d{6})/.exec(emails[before])![1];
+  assert.equal((await post('/api/auth/reset-password', { email: 'pass-3@test.local', otp, newPassword: 'Test-Password-2!' })).status, 200);
+  assert.equal(await works(token), false);
+});
+
+test('the Google address list is kept in the database, and gives new accounts their role', async () => {
+  const url = '/api/auth/google-whitelist';
+  const list = async () => (await call(SUPERADMIN, 'GET', url)).data;
+  assert.deepEqual(await list(), [{ email: 'old@test.local', role: 'staff' }]); // taken over from .env once
+  assert.equal((await call(DOCTOR, 'POST', url, { email: 'x@test.local', role: 'admin' })).status, 403);
+  assert.equal((await call(SUPERADMIN, 'POST', url, { email: 'x@test.local', role: 'superadmin' })).status, 400);
+  assert.equal((await call(SUPERADMIN, 'POST', url, { email: 'x', role: 'staff' })).status, 400);
+  assert.equal((await call(SUPERADMIN, 'POST', url, { email: ' Doc@Test.local', role: 'admin' })).status, 201);
+  assert.equal((await call(SUPERADMIN, 'POST', url, { email: 'doc@test.local', role: 'staff' })).status, 409);
+
+  const code = (email: string) => googleAccount(db.pool, email).then(() => 'ok', err => { if (err instanceof GoogleSignInError) return err.code; throw err; });
+  await db.pool.query(`DELETE FROM doctor_schedules WHERE doctor_id = 'off-3'`);
+  await db.pool.query(`DELETE FROM admin_users WHERE id NOT IN ('superadmin-001', 'staff-001', 'doctor-001')`);
+  assert.equal(await code('stranger@test.local'), 'unauthorized_account');
+  await account('full-1', 'admin');
+  assert.equal(await code('doc@test.local'), 'max_users_reached');
+  await db.pool.query(`DELETE FROM admin_users WHERE id = 'full-1'`);
+  const created = await googleAccount(db.pool, 'Doc@Test.local', 'Test Doc');
+  assert.deepEqual([created.role, created.name, created.approved], ['admin', 'Test Doc', true]);
+  assert.equal((await googleAccount(db.pool, 'doc@test.local')).id, created.id);
+  await call(SUPERADMIN, 'PATCH', `/api/auth/users/${created.id}/disable`);
+  assert.equal(await code('doc@test.local'), 'account_disabled');
+
+  assert.equal((await call(SUPERADMIN, 'DELETE', `${url}/${encodeURIComponent('old@test.local')}`)).status, 200);
+  assert.deepEqual((await list()).map((e: any) => e.email), ['doc@test.local']);
+  // A restart does not bring the address back
+  process.env.GOOGLE_ALLOWED_EMAILS = 'old@test.local';
+  const client = await db.pool.connect();
+  try { await prepareAccounts(client); } finally { client.release(); delete process.env.GOOGLE_ALLOWED_EMAILS; }
+  assert.equal((await list()).length, 1);
+});
+
 const today = async (patient: string, minutes: number, status = 'confirmed') => (await db.pool.query(
   `INSERT INTO appointments (patient_id, created_by, title, appointment_date, appointment_time, status)
    VALUES ($1, 'staff-001', 'Visit', CURRENT_DATE, (NOW() + $2 * INTERVAL '1 minute')::time, $3) RETURNING id`, [patient, minutes, status])).rows[0].id as string;
@@ -466,4 +606,24 @@ test('reminders are not reported as sent when SMS is not set up', async () => {
   assert.equal(res.status, 400);
   assert.match(res.data.error, /SMS is not set up/);
   assert.equal((await db.pool.query('SELECT sms_sent FROM appointments WHERE id = $1', [a.id])).rows[0].sms_sent, false);
+});
+
+test('sign up with an authenticator waits for approval, then needs the code', async () => {
+  await db.pool.query(`DELETE FROM admin_users WHERE id NOT IN ('superadmin-001', 'staff-001', 'doctor-001')`);
+  const password = 'Test-Password-1!';
+  const made = await post('/api/auth/signup', { name: 'Test Signup', email: 'signup@test.local', password, confirmPassword: password, role: 'staff' });
+  assert.equal(made.status, 201);
+  const { setupToken } = await made.json() as any;
+  const { secret } = await (await post('/api/auth/signup-setup-mfa', { setupToken })).json() as any;
+  const mfaCode = () => speakeasy.totp({ secret, encoding: 'base32' });
+  const verified = await post('/api/auth/signup-verify-mfa', { setupToken, mfaCode: mfaCode() });
+  assert.equal((await verified.json() as any).pendingApproval, true);
+  assert.equal(verified.headers.get('set-cookie'), null);
+  assert.equal((await signIn('signup')).status, 403);
+
+  const { rows: [user] } = await db.pool.query(`SELECT id, mfa_enabled FROM admin_users WHERE email = 'signup@test.local'`);
+  assert.equal(user.mfa_enabled, true);
+  assert.equal((await call(SUPERADMIN, 'PATCH', `/api/auth/users/${user.id}/approve`)).status, 200);
+  const { tempToken } = (await signIn('signup')).data;
+  assert.ok((await post('/api/auth/verify-mfa', { tempToken, mfaCode: mfaCode() })).headers.get('set-cookie'));
 });

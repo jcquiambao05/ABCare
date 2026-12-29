@@ -103,16 +103,16 @@ export default function Login({ onLoginSuccess, onShowSignup }: LoginProps) {
           setError('Google OAuth is not configured. Please contact administrator.');
           break;
         case 'unauthorized_account':
-          setError('This Google account is not authorized. Only whitelisted accounts can sign in.');
+          setError('This Google account is not authorized. Ask the Super Admin to add it.');
           break;
         case 'pending_approval':
           setError('This account is waiting for approval by the Super Admin.');
           break;
         case 'max_users_reached':
-          setError('Maximum number of admin accounts reached. Contact administrator.');
+          setError('All places for this role are in use. Contact the Super Admin.');
           break;
-        case 'whitelist_not_configured':
-          setError('Google OAuth whitelist not configured. Contact administrator.');
+        case 'account_disabled':
+          setError('This account is disabled. Contact the Super Admin.');
           break;
         default:
           setError('Google sign-in failed. Please try again or use email/password.');

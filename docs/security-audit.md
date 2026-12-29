@@ -23,6 +23,9 @@ The first person to sign in to a default account sets its password and its authe
 | Google sign in did not ask for the authenticator code | Google replaces the password only. An account with an authenticator still needs the code |
 | Docker opened the app port to the network on the server deployment | The Ubuntu server script sets `APP_BIND` to `127.0.0.1`, so users reach the app only through Nginx |
 | A deleted account kept access for up to 8 hours | Each request checks the account in the database. Deleted accounts lose access at once, and role changes apply at once |
+| A password change did not end open sessions | Each password change ends all older sessions and unfinished sign ins of the account |
+| The superadmin could change clinical records | The server lets the superadmin view them only. Archive, restore and permanent delete stay |
+| A removed Google address returned after a restart in Docker | The list is kept in the database |
 | Nodemailer version with known vulnerabilities | Updated to version 10.6.11 |
 | Behind Nginx, all users shared one request limit | `TRUST_PROXY` sets the proxy address. The Ubuntu server script sets it. It is empty by default |
 | No automatic sign out after inactivity | The browser signs out after 15 minutes without activity, with a warning 1 minute before. The token itself still expires after 8 hours |

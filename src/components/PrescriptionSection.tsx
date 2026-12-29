@@ -73,7 +73,7 @@ export default function PrescriptionSection({ patient, allergy, role }: { patien
   const [editing, setEditing] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Prescription | null>(null);
   const patientId = patient.id;
-  const canEdit = role === 'admin' || role === 'superadmin';
+  const canEdit = role === 'admin';
 
   const load = useCallback(async () => {
     setFailed(false);

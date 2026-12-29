@@ -11,6 +11,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import compression from 'compression';
 import { AiOfflineError, askOllama, isOllamaOnline, requireOllama } from './src/ai/ollama.js';
+import { prepareAccounts } from './src/auth/accounts.js';
 import { createAccessCheck } from './src/auth/session.js';
 import { logoSvg } from './src/lib/logo.js';
 import { PAST_MEDICAL_LABELS, positiveFindings } from './src/lib/medical.js';
@@ -85,9 +86,7 @@ const initDb = async () => {
   try {
     const client = await pool.connect();
     console.log("✅ Connected to PostgreSQL/Supabase successfully.");
-    // Databases created before this version, including restored backups
-    await client.query('ALTER TABLE IF EXISTS admin_users ADD COLUMN IF NOT EXISTS approved BOOLEAN NOT NULL DEFAULT TRUE');
-    await client.query('ALTER TABLE IF EXISTS admin_users ADD COLUMN IF NOT EXISTS mfa_skipped BOOLEAN NOT NULL DEFAULT FALSE');
+    await prepareAccounts(client);
     const { rows } = await client.query("SELECT to_regclass('admin_users') AS t");
     if (rows[0].t) {
       await client.query(
@@ -308,8 +307,8 @@ async function startServer() {
 
   const requireRole = (...roles: string[]) => (req: express.Request, res: express.Response, next: express.NextFunction) => {
     const role = (req as any).user?.role;
-    // superadmin has access to everything
-    if (role === 'superadmin' || roles.includes(role)) return next();
+    // The superadmin can view everything, but changes only what lists its role
+    if (roles.includes(role) || (role === 'superadmin' && req.method === 'GET')) return next();
     return res.status(403).json({ error: 'Insufficient permissions' });
   };
 
@@ -461,7 +460,7 @@ async function startServer() {
   });
 
   // Toggle doctor verification on a patient (admin/doctor only)
-  app.patch("/api/patients/:id/verify", authenticateToken, requireRole('admin', 'superadmin'), async (req, res) => {
+  app.patch("/api/patients/:id/verify", authenticateToken, requireRole('admin'), async (req, res) => {
     const doctorId = (req as any).user?.userId;
     try {
       const pRes = await pool.query('SELECT full_name, verified_by_doctor FROM patients WHERE id=$1', [req.params.id]);
@@ -694,7 +693,7 @@ async function startServer() {
   // Printed on prescriptions. Doctor details are left blank when the clinic has several doctors.
   app.get("/api/clinic-details", authenticateToken, requireRole('staff','admin'), async (_, res) => {
     try {
-      const { rows } = await pool.query("SELECT COUNT(*)::int AS doctors FROM admin_users WHERE role = 'admin'");
+      const { rows } = await pool.query("SELECT COUNT(*)::int AS doctors FROM admin_users WHERE role = 'admin' AND NOT disabled");
       const doctor = (name: string) => (rows[0].doctors === 1 && process.env[name]) || '';
       res.json({
         address: process.env.CLINIC_ADDRESS || '', phone: process.env.CLINIC_PHONE || '',
@@ -846,7 +845,7 @@ async function startServer() {
   app.get("/api/doctors", authenticateToken, requireRole('admin','superadmin','staff'), async (req, res) => {
     try {
       const r = await pool.query(
-        `SELECT id, name, display_name, email FROM admin_users WHERE role = 'admin' ORDER BY name ASC`
+        `SELECT id, name, display_name, email FROM admin_users WHERE role = 'admin' AND NOT disabled ORDER BY name ASC`
       );
       res.json(r.rows);
     } catch (err) { res.status(500).json({ error: (err as Error).message }); }
@@ -1213,6 +1212,7 @@ async function startServer() {
         'APPOINTMENT_CONFIRMED', 'APPOINTMENT_ATTENDED', 'APPOINTMENT_CANCELLED', 'APPOINTMENT_NO_SHOW',
         'PROCEDURE_ADDED', 'CONSENT_SIGNED',
         'ACCOUNT_LOCKED', 'UNLOCK_ACCOUNT', 'APPROVE_ACCOUNT', 'RESET_MFA', 'ENABLE_MFA', 'DISABLE_MFA', 'SKIP_MFA',
+        'DISABLE_ACCOUNT', 'ENABLE_ACCOUNT', 'ADD_GOOGLE_EMAIL', 'REMOVE_GOOGLE_EMAIL',
       ];
       const actionFilter = `action = ANY($${params.length + 1})`;
       query += params.length > 0 ? ` AND ${actionFilter}` : ` WHERE ${actionFilter}`;
@@ -1225,7 +1225,7 @@ async function startServer() {
   });
 
   // ── Chat ───────────────────────────────────────────────────────────────
-  app.post("/api/chat", authenticateToken, requireRole('staff','admin'), async (req, res) => {
+  app.post("/api/chat", authenticateToken, requireRole('staff','admin','superadmin'), async (req, res) => {
     const { message, history } = req.body;
     if (!message?.trim()) return res.status(400).json({ error: 'Message required' });
 

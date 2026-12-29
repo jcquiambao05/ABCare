@@ -148,7 +148,7 @@ export default function DetailPanel({ patient, role, onClose, onRefresh, isExpan
     ),
     procedures: () => (
       <div className="flex flex-col gap-4">
-        <Button className="self-start" onClick={() => setDialog('procedure')}><Plus /> New procedure</Button>
+        {canAct && <Button className="self-start" onClick={() => setDialog('procedure')}><Plus /> New procedure</Button>}
         {!procedures.length ? <EmptyState icon={ClipboardList} title="No procedures yet" /> : (
           <ul>
             {procedures.map(p => (

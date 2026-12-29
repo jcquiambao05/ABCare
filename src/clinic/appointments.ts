@@ -161,7 +161,7 @@ export function createAppointments(pool: Pool, now: () => Date = () => new Date(
 
   /** The doctor asked for, else the doctor who is booking, else the clinic's only doctor. */
   async function resolveDoctor(db: Db, wanted: string | null | undefined, actorId: string): Promise<string | null> {
-    const { rows } = await db.query("SELECT id FROM admin_users WHERE role = 'admin'");
+    const { rows } = await db.query("SELECT id FROM admin_users WHERE role = 'admin' AND NOT disabled");
     const ids = rows.map(r => r.id as string);
     if (wanted) {
       if (!ids.includes(wanted)) throw new AppointmentError(400, 'The selected doctor does not exist.');

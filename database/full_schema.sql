@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS admin_users (
   password_changed_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   password_must_change  BOOLEAN DEFAULT FALSE,
   approved              BOOLEAN NOT NULL DEFAULT TRUE, -- signup sets FALSE until the superadmin approves
+  disabled              BOOLEAN NOT NULL DEFAULT FALSE, -- no access, and does not use one of the 2 places of its role
+  session_version       INTEGER NOT NULL DEFAULT 0, -- raised by a password change, which ends older sessions
 
   -- OAuth
   google_id             TEXT UNIQUE,
@@ -52,6 +54,9 @@ CREATE TABLE IF NOT EXISTS admin_users (
 CREATE INDEX IF NOT EXISTS idx_admin_users_email ON admin_users(email);
 CREATE INDEX IF NOT EXISTS idx_admin_users_role  ON admin_users(role);
 CREATE INDEX IF NOT EXISTS idx_admin_users_reset_token ON admin_users(reset_token) WHERE reset_token IS NOT NULL;
+
+-- google_allowed_emails is created by the app at its first start (src/auth/accounts.ts),
+-- because it takes over the addresses of GOOGLE_ALLOWED_EMAILS once.
 
 -- ============================================================
 -- 2. AUDIT LOGS

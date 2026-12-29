@@ -42,7 +42,7 @@ export default function ProcedureModal({ patientId, role, onClose, onSaved }: {
   const query = search.trim();
   const shown = TYPES.filter(t => t.label.toLowerCase().includes(query.toLowerCase()));
   // Only the doctor may add a type that is not on the list
-  const canAddCustom = (role === 'admin' || role === 'superadmin') && query !== '' && !TYPES.some(t => t.label.toLowerCase() === query.toLowerCase());
+  const canAddCustom = role === 'admin' && query !== '' && !TYPES.some(t => t.label.toLowerCase() === query.toLowerCase());
   const label = type === 'custom' ? customName : TYPES.find(t => t.id === type)?.label ?? '';
 
   const choose = (id: string, custom = '') => { setType(id); setCustomName(custom); setStep('consent'); };
@@ -99,7 +99,7 @@ export default function ProcedureModal({ patientId, role, onClose, onSaved }: {
           )}
         </div>
         {!shown.length && !canAddCustom && <p role="status" className="py-6 text-center text-13 text-text-muted">No procedures found.</p>}
-        {(role === 'admin' || role === 'superadmin') && !query && <p className="mt-3 text-12 text-text-muted">Not on the list? Type its name to add it.</p>}
+        {role === 'admin' && !query && <p className="mt-3 text-12 text-text-muted">Not on the list? Type its name to add it.</p>}
       </>}
 
       {step === 'consent' && (

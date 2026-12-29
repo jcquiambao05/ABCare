@@ -68,6 +68,8 @@ If a user loses the phone, the superadmin selects Reset MFA in the same place. I
 
 Five wrong passwords lock an account for 15 minutes. The superadmin can select Unlock in the same place. If the superadmin is locked, wait or run `bash manage.sh unlock adminabcare@abclinic.local`.
 
+The superadmin can disable an account in the same place. A disabled account cannot sign in and does not use one of the 2 places of its role. A password set by the superadmin is temporary: the user must change it at the next sign in. Every password change ends the older sessions of that account.
+
 If email is not set up, password reset codes are written to the app log. Read them with `bash manage.sh logs`.
 
 ## Commands
@@ -105,7 +107,8 @@ Settings are in `.env`. See `.env.example` for the full list.
 | `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASS`, `EMAIL_FROM` | Email for password reset codes |
 | `SMS_API_URL`, `SMS_API_KEY`, `SMS_SENDER_NAME` | SMS reminders through Semaphore. Without a key, messages are only logged |
 | `CLINIC_ADDRESS`, `CLINIC_PHONE`, `DOCTOR_NAME`, `DOCTOR_PRC_NUMBER`, `DOCTOR_PTR_NUMBER`, `DOCTOR_S2_NUMBER` | Printed on prescriptions. Empty settings print as blank lines. Doctor details are printed only when the clinic has one doctor account |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL`, `GOOGLE_ALLOWED_EMAILS` | Google sign in |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL` | Google sign in |
+| `GOOGLE_ALLOWED_EMAILS` | First list of Google addresses, added as staff. Read once, when the app creates the list in the database. Later changes are made in Admin panel, Google sign in |
 | `OLLAMA_HOST`, `DOCKER_OLLAMA_HOST`, `DEFAULT_MODEL`, `OLLAMA_TIMEOUT_MS` | AI |
 
 The Google callback URL must match the one registered in Google Console. The default is `http://localhost:3100/api/auth/google/callback`.

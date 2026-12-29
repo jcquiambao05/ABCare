@@ -130,7 +130,7 @@ export const FAQ_DATA: FaqCategory[] = [
       },
       {
         q: 'How many accounts can be created?',
-        a: 'At most 2 staff accounts and 2 doctor accounts. After that, the sign up page shows that registration is closed. The Super Admin approves each new account before it can sign in.',
+        a: 'At most 2 staff accounts and 2 doctor accounts. After that, the sign up page shows that registration is closed. The Super Admin approves each new account before it can sign in. A disabled account does not count.',
       },
       {
         q: 'What is the difference between Staff and Admin?',

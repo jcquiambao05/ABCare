@@ -13,8 +13,9 @@ import passport from 'passport';
 import { Strategy as GoogleStrategy } from 'passport-google-oauth20';
 import nodemailer from 'nodemailer';
 import {
-  bearerToken, clearSessionCookie, createAccessCheck, readStageToken, setSessionCookie, signStageToken,
+  bearerToken, clearSessionCookie, createAccessCheck, readStageUser, setSessionCookie, signStageToken,
 } from './session.js';
+import { freePlaces, googleAccount, GoogleSignInError, isAccountRole, isGoogleEmail, type AccountRole } from './accounts.js';
 import { passwordError } from '../lib/signInRules.js';
 
 const router = Router();
@@ -81,15 +82,21 @@ export default function initAuthRoutes(pool: Pool) {
     }
   };
 
+  /** Logs a change made by the signed in user to an account or a setting */
+  const logAction = (req: Request, action: string, entityId: string | null, description: string) => {
+    const { userId, email } = (req as any).user;
+    return logEvent({ id: userId, email }, action, 'user', entityId, description);
+  };
+
   // Last step of every sign in, after the authenticator code is accepted or when the user does not use one
   const finishSignIn = async (req: Request, res: Response, user: any) => {
     if (user.password_must_change) {
-      return res.json({ mustChangePassword: true, token: signStageToken(user.id, 'change-password', 15 * 60) });
+      return res.json({ mustChangePassword: true, token: signStageToken(user, 'change-password', 15 * 60) });
     }
     const role = user.role || 'staff';
     await pool.query('UPDATE admin_users SET last_login = NOW() WHERE id = $1', [user.id]);
     await logEvent(user, 'LOGIN', 'session', null, `${user.name || user.email} signed in as ${role}`);
-    setSessionCookie(req, res, { id: user.id, email: user.email, role });
+    setSessionCookie(req, res, { ...user, role });
     res.json({ user: { id: user.id, email: user.email, name: user.name, role } });
   };
   
@@ -108,56 +115,7 @@ export default function initAuthRoutes(pool: Pool) {
           return done(new Error('No email found in Google profile'), undefined);
         }
 
-        // SECURITY: Check if email is in whitelist
-        const allowedEmails = process.env.GOOGLE_ALLOWED_EMAILS?.split(',').map(e => e.trim().toLowerCase()) || [];
-        
-        if (allowedEmails.length === 0) {
-          return done(new Error('Google OAuth whitelist not configured'), undefined);
-        }
-
-        if (!allowedEmails.includes(email.toLowerCase())) {
-          console.warn(`⚠️  Unauthorized Google OAuth attempt from: ${email}`);
-          return done(new Error('This Google account is not authorized to access ABC Patient Directory'), undefined);
-        }
-
-        // Check if user exists
-        const result = await pool.query(
-          'SELECT * FROM admin_users WHERE email = $1',
-          [email.toLowerCase()]
-        );
-
-        let user = result.rows[0];
-
-        if (!user) {
-          // Check total admin user count (limit to prevent abuse)
-          const countResult = await pool.query('SELECT COUNT(*) as count FROM admin_users');
-          const userCount = parseInt(countResult.rows[0].count);
-          
-          if (userCount >= 5) {
-            console.warn(`⚠️  Maximum admin user limit (5) reached. Rejected: ${email}`);
-            return done(new Error('Maximum number of admin accounts reached'), undefined);
-          }
-
-          // Create new admin user from Google account
-          const userId = crypto.randomBytes(16).toString('hex');
-          const insertResult = await pool.query(
-            `INSERT INTO admin_users (id, email, name, password_hash, mfa_enabled, created_at)
-             VALUES ($1, $2, $3, $4, FALSE, NOW())
-             RETURNING *`,
-            [
-              userId,
-              email.toLowerCase(),
-              profile.displayName || email.split('@')[0],
-              await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12) // Random password (won't be used)
-            ]
-          );
-          user = insertResult.rows[0];
-          console.log(`✅ New admin user created via Google OAuth: ${email}`);
-        } else if (user.approved === false) {
-          return done(new Error('Account is waiting for approval'), undefined);
-        }
-
-        return done(null, user);
+        return done(null, await googleAccount(pool, email, profile.displayName));
       } catch (error) {
         return done(error as Error, undefined);
       }
@@ -238,16 +196,19 @@ export default function initAuthRoutes(pool: Pool) {
         [user.id]
       );
 
+      if (user.disabled) {
+        return res.status(403).json({ error: 'This account is disabled. Contact the Super Admin.' });
+      }
       if (user.approved === false) {
         return res.status(403).json({ error: 'This account is waiting for approval by the Super Admin.' });
       }
 
       // The authenticator is optional. Each user chooses at the first sign in.
       if (user.mfa_enabled && user.mfa_secret) {
-        return res.json({ requiresMFA: true, tempToken: signStageToken(user.id, 'mfa', 5 * 60) });
+        return res.json({ requiresMFA: true, tempToken: signStageToken(user, 'mfa', 5 * 60) });
       }
       if (user.mfa_skipped) return await finishSignIn(req, res, user);
-      res.json({ requiresMFASetup: true, setupToken: signStageToken(user.id, 'mfa-setup', 15 * 60) });
+      res.json({ requiresMFASetup: true, setupToken: signStageToken(user, 'mfa-setup', 15 * 60) });
 
     } catch (error) {
       console.error('Login error:', error);
@@ -264,20 +225,12 @@ export default function initAuthRoutes(pool: Pool) {
     }
 
     try {
-      const userId = readStageToken(tempToken, 'mfa');
-      if (!userId) {
+      const user = await readStageUser(pool, tempToken, 'mfa');
+      if (!user) {
         return res.status(401).json({ error: 'Sign in expired. Enter your password again.' });
       }
 
-      // Get user
-      const result = await pool.query(
-        'SELECT * FROM admin_users WHERE id = $1',
-        [userId]
-      );
-
-      const user = result.rows[0];
-
-      if (!user || !user.mfa_enabled || !user.mfa_secret) {
+      if (!user.mfa_enabled || !user.mfa_secret) {
         return res.status(401).json({ error: 'MFA not enabled for this user' });
       }
 
@@ -325,8 +278,7 @@ export default function initAuthRoutes(pool: Pool) {
       }
 
       // Google OAuth accounts have no usable password — direct them to use Google Sign-In
-      const googleAllowed = process.env.GOOGLE_ALLOWED_EMAILS?.split(',').map(e => e.trim().toLowerCase()) || [];
-      if (googleAllowed.includes(user.email.toLowerCase())) {
+      if (await isGoogleEmail(pool, user.email)) {
         return res.json({
           use_google: true,
           message: 'This account uses Google Sign-In. Please use the "Continue with Google" button to log in.'
@@ -395,7 +347,7 @@ export default function initAuthRoutes(pool: Pool) {
 
       const passwordHash = await bcrypt.hash(newPassword, 12);
       await pool.query(
-        'UPDATE admin_users SET password_hash = $1, password_must_change = FALSE, reset_token = NULL, reset_token_expiry = NULL, reset_token_created_at = NULL, failed_login_attempts = 0, locked_until = NULL, password_changed_at = NOW() WHERE id = $2',
+        'UPDATE admin_users SET password_hash = $1, password_must_change = FALSE, reset_token = NULL, reset_token_expiry = NULL, reset_token_created_at = NULL, failed_login_attempts = 0, locked_until = NULL, password_changed_at = NOW(), session_version = session_version + 1 WHERE id = $2',
         [passwordHash, user.id]
       );
 
@@ -571,17 +523,7 @@ export default function initAuthRoutes(pool: Pool) {
       if (err) {
         console.error('Google OAuth error:', err.message);
         
-        // Handle specific error cases
-        if (err.message.includes('not authorized')) {
-          return res.redirect('/?error=unauthorized_account');
-        } else if (err.message.includes('waiting for approval')) {
-          return res.redirect('/?error=pending_approval');
-        } else if (err.message.includes('Maximum number')) {
-          return res.redirect('/?error=max_users_reached');
-        } else if (err.message.includes('whitelist not configured')) {
-          return res.redirect('/?error=whitelist_not_configured');
-        }
-        
+        if (err instanceof GoogleSignInError) return res.redirect(`/?error=${err.code}`);
         return res.redirect('/?error=oauth_failed');
       }
 
@@ -591,8 +533,8 @@ export default function initAuthRoutes(pool: Pool) {
 
       // Google replaces the password only. An authenticator that is set up is still needed.
       // The part after # stays in the browser and out of server logs.
-      if (user.mfa_enabled && user.mfa_secret) return res.redirect(`/#mfa=${signStageToken(user.id, 'mfa', 5 * 60)}`);
-      res.redirect(`/#${user.mfa_skipped ? 'mfa-skip' : 'mfa-setup'}=${signStageToken(user.id, 'mfa-setup', 15 * 60)}`);
+      if (user.mfa_enabled && user.mfa_secret) return res.redirect(`/#mfa=${signStageToken(user, 'mfa', 5 * 60)}`);
+      res.redirect(`/#${user.mfa_skipped ? 'mfa-skip' : 'mfa-setup'}=${signStageToken(user, 'mfa-setup', 15 * 60)}`);
     })(req, res, next);
   });
 
@@ -647,13 +589,7 @@ export default function initAuthRoutes(pool: Pool) {
   // GET /api/auth/signup-availability — check how many slots remain
   router.get('/signup-availability', async (req: Request, res: Response) => {
     try {
-      const result = await pool.query(
-        `SELECT
-          (2 - COUNT(*) FILTER (WHERE role = 'staff'))::int  AS staff_slots,
-          (2 - COUNT(*) FILTER (WHERE role = 'admin'))::int  AS admin_slots
-         FROM admin_users`
-      );
-      const { staff_slots, admin_slots } = result.rows[0];
+      const { staff: staff_slots, admin: admin_slots } = await freePlaces(pool);
       res.json({
         staff_slots:  Math.max(0, staff_slots),
         admin_slots:  Math.max(0, admin_slots),
@@ -699,28 +635,18 @@ export default function initAuthRoutes(pool: Pool) {
 
     const normalizedEmail = email.toLowerCase().trim();
 
-    // ── Google OAuth conflict check ─────────────────────────
-    // If this email is in the Google whitelist, block password signup
-    const googleAllowed = process.env.GOOGLE_ALLOWED_EMAILS?.split(',').map(e => e.trim().toLowerCase()) || [];
-    if (googleAllowed.includes(normalizedEmail)) {
-      return res.status(400).json({
-        error: 'This email is linked to Google sign-in. Please use the "Continue with Google" button instead.',
-        useGoogle: true
-      });
-    }
-
     try {
-      // ── Slot count check (server-side, cannot be bypassed) ──
-      const slotResult = await pool.query(
-        `SELECT
-          (2 - COUNT(*) FILTER (WHERE role = 'staff'))::int AS staff_slots,
-          (2 - COUNT(*) FILTER (WHERE role = 'admin'))::int AS admin_slots
-         FROM admin_users`
-      );
-      const { staff_slots, admin_slots } = slotResult.rows[0];
-      const availableSlot = role === 'staff' ? Math.max(0, staff_slots) : Math.max(0, admin_slots);
+      // ── Google OAuth conflict check ─────────────────────────
+      // If this email is in the Google list, block password signup
+      if (await isGoogleEmail(pool, normalizedEmail)) {
+        return res.status(400).json({
+          error: 'This email is linked to Google sign-in. Please use the "Continue with Google" button instead.',
+          useGoogle: true
+        });
+      }
 
-      if (availableSlot <= 0) {
+      // ── Slot count check (server-side, cannot be bypassed) ──
+      if ((await freePlaces(pool))[role as AccountRole] <= 0) {
         return res.status(403).json({
           error: `No more ${role === 'admin' ? 'Doctor/Admin' : 'Staff'} accounts can be created. Maximum of 2 reached.`
         });
@@ -745,7 +671,7 @@ export default function initAuthRoutes(pool: Pool) {
       res.status(201).json({
         success: true,
         message: 'Account created. Now set up MFA.',
-        setupToken: signStageToken(userId, 'mfa-setup', 15 * 60)
+        setupToken: signStageToken({ id: userId, session_version: 0 }, 'mfa-setup', 15 * 60)
       });
 
     } catch (error) {
@@ -759,13 +685,9 @@ export default function initAuthRoutes(pool: Pool) {
   // The account is NOT yet mfa_enabled — it becomes enabled only after the user
   // scans the QR code and verifies the first code successfully.
   router.post('/signup-setup-mfa', async (req: Request, res: Response) => {
-    const userId = readStageToken(req.body.setupToken, 'mfa-setup');
-    if (!userId) return res.status(401).json({ error: 'Setup expired. Sign in to continue.' });
-
     try {
-      const result = await pool.query('SELECT email, name, mfa_enabled FROM admin_users WHERE id = $1', [userId]);
-      const user = result.rows[0];
-      if (!user) return res.status(404).json({ error: 'User not found' });
+      const user = await readStageUser(pool, req.body.setupToken, 'mfa-setup');
+      if (!user) return res.status(401).json({ error: 'Setup expired. Sign in to continue.' });
       if (user.mfa_enabled) return res.status(400).json({ error: 'MFA already set up for this account' });
 
       // Generate TOTP secret — stored locally, no internet needed
@@ -775,7 +697,7 @@ export default function initAuthRoutes(pool: Pool) {
       });
 
       // Store temp secret (not active until verified)
-      await pool.query('UPDATE admin_users SET mfa_secret_temp = $1 WHERE id = $2', [secret.base32, userId]);
+      await pool.query('UPDATE admin_users SET mfa_secret_temp = $1 WHERE id = $2', [secret.base32, user.id]);
 
       // Generate QR code as data URL — user scans this with Google Authenticator / Authy
       const qrCode = await QRCode.toDataURL(secret.otpauth_url!);
@@ -792,14 +714,11 @@ export default function initAuthRoutes(pool: Pool) {
   // This activates MFA on the account — after this, every login requires the code
   router.post('/signup-verify-mfa', async (req: Request, res: Response) => {
     const { setupToken, mfaCode } = req.body;
-    const userId = readStageToken(setupToken, 'mfa-setup');
-    if (!userId) return res.status(401).json({ error: 'Setup expired. Sign in to continue.' });
     if (!mfaCode) return res.status(400).json({ error: 'mfaCode required' });
 
     try {
-      const result = await pool.query('SELECT * FROM admin_users WHERE id = $1', [userId]);
-      const user = result.rows[0];
-      if (!user) return res.status(404).json({ error: 'User not found' });
+      const user = await readStageUser(pool, setupToken, 'mfa-setup');
+      if (!user) return res.status(401).json({ error: 'Setup expired. Sign in to continue.' });
       if (user.mfa_enabled) return res.status(400).json({ error: 'MFA already activated' });
       if (!user.mfa_secret_temp) return res.status(400).json({ error: 'MFA setup not started. Call signup-setup-mfa first.' });
 
@@ -816,7 +735,7 @@ export default function initAuthRoutes(pool: Pool) {
       // Code is correct — activate MFA permanently
       await pool.query(
         'UPDATE admin_users SET mfa_enabled = TRUE, mfa_secret = mfa_secret_temp, mfa_secret_temp = NULL WHERE id = $1',
-        [userId]
+        [user.id]
       );
 
       if (!user.approved) {
@@ -831,15 +750,13 @@ export default function initAuthRoutes(pool: Pool) {
 
   // POST /api/auth/skip-mfa — the user chose to sign in without an authenticator
   router.post('/skip-mfa', async (req: Request, res: Response) => {
-    const userId = readStageToken(req.body.setupToken, 'mfa-setup');
-    if (!userId) return res.status(401).json({ error: 'Setup expired. Sign in to continue.' });
-
     try {
-      const { rows: [before] } = await pool.query('SELECT mfa_skipped FROM admin_users WHERE id = $1', [userId]);
+      const before = await readStageUser(pool, req.body.setupToken, 'mfa-setup');
+      if (!before) return res.status(401).json({ error: 'Setup expired. Sign in to continue.' });
       // Never for an account that has an authenticator: it must give the code
       const { rows: [user] } = await pool.query(
         'UPDATE admin_users SET mfa_skipped = TRUE, mfa_secret_temp = NULL WHERE id = $1 AND mfa_enabled IS NOT TRUE RETURNING *',
-        [userId]
+        [before.id]
       );
       if (!user) return res.status(400).json({ error: 'This account uses an authenticator. Sign in again and enter the code.' });
       if (!before.mfa_skipped) await logEvent(user, 'SKIP_MFA', 'user', user.id, `${user.email} chose to sign in without an authenticator`);
@@ -880,7 +797,7 @@ export default function initAuthRoutes(pool: Pool) {
   router.get('/users', authenticateToken, requireSuperAdmin, async (req: Request, res: Response) => {
     try {
       const result = await pool.query(
-        'SELECT id, email, name, display_name, role, approved, mfa_enabled, created_at, last_login, locked_until FROM admin_users ORDER BY created_at ASC'
+        'SELECT id, email, name, display_name, role, approved, disabled, mfa_enabled, created_at, last_login, locked_until FROM admin_users ORDER BY created_at ASC'
       );
       // Only a lock that is still running
       res.json(result.rows.map(u => ({ ...u, locked_until: u.locked_until && new Date(u.locked_until) > new Date() ? u.locked_until : null })));
@@ -904,9 +821,35 @@ export default function initAuthRoutes(pool: Pool) {
       await pool.query('DELETE FROM admin_users WHERE id = $1', [req.params.id]);
       res.json({ success: true });
     } catch (error) {
+      // Clinic hours and blocked dates point to the doctor
+      if ((error as { code?: string }).code === '23503') {
+        return res.status(409).json({ error: 'This doctor has saved clinic hours or blocked dates, so the account cannot be deleted. Disable it instead.' });
+      }
       res.status(500).json({ error: 'Internal server error' });
     }
   });
+
+  // PATCH /api/auth/users/:id/disable — no more access, from the next request on. The records stay, and the place is free.
+  // PATCH /api/auth/users/:id/enable — needs a free place
+  for (const disabled of [true, false]) {
+    router.patch(`/users/:id/${disabled ? 'disable' : 'enable'}`, authenticateToken, requireSuperAdmin, async (req: Request, res: Response) => {
+      try {
+        const { rows: [user] } = await pool.query('SELECT email, role, disabled FROM admin_users WHERE id = $1', [req.params.id]);
+        if (!user) return res.status(404).json({ error: 'User not found' });
+        if (user.role === 'superadmin') return res.status(400).json({ error: 'The Super Admin account cannot be disabled' });
+        if (user.disabled === disabled) return res.json({ success: true });
+        if (!disabled && (await freePlaces(pool))[user.role as AccountRole] <= 0) {
+          return res.status(409).json({ error: `Both ${user.role === 'admin' ? 'doctor' : 'staff'} places are in use. Disable or delete another account first.` });
+        }
+        // Older sessions must not work again after Enable
+        await pool.query('UPDATE admin_users SET disabled = $1, session_version = session_version + 1 WHERE id = $2', [disabled, req.params.id]);
+        await logAction(req, disabled ? 'DISABLE_ACCOUNT' : 'ENABLE_ACCOUNT', req.params.id, `${disabled ? 'Disabled' : 'Enabled'} account ${user.email}`);
+        res.json({ success: true });
+      } catch (error) {
+        res.status(500).json({ error: 'Internal server error' });
+      }
+    });
+  }
 
   // PATCH /api/auth/users/:id/approve — allow a signup account to sign in
   // PATCH /api/auth/users/:id/reset-mfa — for a lost phone; the next sign in asks again whether to use one
@@ -921,8 +864,7 @@ export default function initAuthRoutes(pool: Pool) {
       try {
         const r = await pool.query(`UPDATE admin_users SET ${set} WHERE id = $1 RETURNING email`, [req.params.id]);
         if (!r.rows[0]) return res.status(404).json({ error: 'User not found' });
-        const { userId, email } = (req as any).user;
-        await logEvent({ id: userId, email }, action, 'user', req.params.id, `${text} ${r.rows[0].email}`);
+        await logAction(req, action, req.params.id, `${text} ${r.rows[0].email}`);
         res.json({ success: true });
       } catch (error) {
         res.status(500).json({ error: 'Internal server error' });
@@ -930,68 +872,71 @@ export default function initAuthRoutes(pool: Pool) {
     });
   }
 
-  // PATCH /api/auth/users/:id/reset-password — superadmin resets any user's password
+  // PATCH /api/auth/users/:id/reset-password — superadmin sets a temporary password for another user.
+  // It ends the open sessions of that user, who must choose a new password at the next sign in.
   router.patch('/users/:id/reset-password', authenticateToken, requireSuperAdmin, async (req: Request, res: Response) => {
     const { newPassword } = req.body;
+    if (req.params.id === (req as any).user.userId) return res.status(400).json({ error: 'Change your own password in Settings' });
     const problem = passwordError(newPassword);
     if (problem) return res.status(400).json({ error: problem });
     try {
       const hash = await bcrypt.hash(newPassword, 12);
-      await pool.query('UPDATE admin_users SET password_hash = $1, password_changed_at = NOW(), failed_login_attempts = 0, locked_until = NULL WHERE id = $2', [hash, req.params.id]);
+      const r = await pool.query(
+        `UPDATE admin_users SET password_hash = $1, password_must_change = TRUE, password_changed_at = NOW(), session_version = session_version + 1,
+           failed_login_attempts = 0, locked_until = NULL WHERE id = $2 RETURNING id`, [hash, req.params.id]);
+      if (!r.rows[0]) return res.status(404).json({ error: 'User not found' });
       res.json({ success: true });
     } catch (error) {
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
-  // GET /api/auth/google-whitelist — get current whitelist (superadmin only)
+  // Google addresses that can sign in, with the role a new account gets (superadmin only)
   router.get('/google-whitelist', authenticateToken, requireSuperAdmin, async (req: Request, res: Response) => {
-    const emails = process.env.GOOGLE_ALLOWED_EMAILS?.split(',').map(e => e.trim()).filter(Boolean) || [];
-    res.json({ emails });
+    try {
+      res.json((await pool.query('SELECT email, role FROM google_allowed_emails ORDER BY added_at, email')).rows);
+    } catch (error) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
   });
 
-  // PUT /api/auth/google-whitelist — update whitelist (superadmin only)
-  // Updates the in-memory env var AND writes to .env file
-  router.put('/google-whitelist', authenticateToken, requireSuperAdmin, async (req: Request, res: Response) => {
-    const { emails } = req.body;
-    if (!Array.isArray(emails)) return res.status(400).json({ error: 'emails must be an array' });
-
-    const cleaned = emails.map((e: string) => e.trim().toLowerCase()).filter(Boolean);
-
-    // Update in-memory immediately (takes effect for new logins right away)
-    process.env.GOOGLE_ALLOWED_EMAILS = cleaned.join(',');
-
-    // Persist to .env file so it survives restarts
+  router.post('/google-whitelist', authenticateToken, requireSuperAdmin, async (req: Request, res: Response) => {
+    const email = String(req.body.email ?? '').trim().toLowerCase();
+    const { role } = req.body;
+    if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'Enter a full email address' });
+    if (!isAccountRole(role)) return res.status(400).json({ error: 'Role must be staff or admin' });
     try {
-      const fs = await import('fs');
-      const path = await import('path');
-      const envPath = path.resolve('.env');
-      let envContent = fs.readFileSync(envPath, 'utf8');
-
-      if (envContent.includes('GOOGLE_ALLOWED_EMAILS=')) {
-        envContent = envContent.replace(
-          /^GOOGLE_ALLOWED_EMAILS=.*$/m,
-          `GOOGLE_ALLOWED_EMAILS=${cleaned.join(',')}`
-        );
-      } else {
-        envContent += `\nGOOGLE_ALLOWED_EMAILS=${cleaned.join(',')}`;
-      }
-
-      fs.writeFileSync(envPath, envContent, 'utf8');
-    } catch (err) {
-      console.error('Could not write .env file:', err);
-      // Still return success since in-memory update worked
+      const r = await pool.query('INSERT INTO google_allowed_emails (email, role) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING email, role', [email, role]);
+      if (!r.rows[0]) return res.status(409).json({ error: 'This address is already in the list' });
+      await logAction(req, 'ADD_GOOGLE_EMAIL', null, `Allowed Google sign in for ${email} as ${role === 'admin' ? 'doctor' : 'staff'}`);
+      res.status(201).json(r.rows[0]);
+    } catch (error) {
+      res.status(500).json({ error: 'Internal server error' });
     }
+  });
 
-    res.json({ success: true, emails: cleaned });
+  router.delete('/google-whitelist/:email', authenticateToken, requireSuperAdmin, async (req: Request, res: Response) => {
+    try {
+      const r = await pool.query('DELETE FROM google_allowed_emails WHERE email = $1 RETURNING email', [req.params.email]);
+      if (!r.rows[0]) return res.status(404).json({ error: 'This address is not in the list' });
+      await logAction(req, 'REMOVE_GOOGLE_EMAIL', null, `Removed Google sign in for ${r.rows[0].email}`);
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
   });
 
   // POST /api/auth/change-password — from Settings, or as the forced step of a sign in
   router.post('/change-password', async (req: Request, res: Response, next) => {
-    const userId = readStageToken(bearerToken(req), 'change-password');
-    if (!userId) return authenticateToken(req, res, next);
-    (req as any).user = { userId, finishing: true };
-    next();
+    try {
+      const user = await readStageUser(pool, bearerToken(req), 'change-password');
+      if (!user) return authenticateToken(req, res, next);
+      (req as any).user = { userId: user.id, finishing: true };
+      next();
+    } catch (error) {
+      console.error('Change password error:', error);
+      res.status(500).json({ error: 'Internal server error' });
+    }
   }, async (req: Request, res: Response) => {
     const { userId, finishing } = (req as any).user;
     const { currentPassword, newPassword } = req.body;
@@ -1014,12 +959,13 @@ export default function initAuthRoutes(pool: Pool) {
       if (!isValid) return res.status(401).json({ error: 'Current password is incorrect' });
 
       const newHash = await bcrypt.hash(newPassword, 12);
-      await pool.query(
-        'UPDATE admin_users SET password_hash = $1, password_must_change = FALSE, password_changed_at = NOW() WHERE id = $2',
+      const { rows: [updated] } = await pool.query(
+        'UPDATE admin_users SET password_hash = $1, password_must_change = FALSE, password_changed_at = NOW(), session_version = session_version + 1 WHERE id = $2 RETURNING *',
         [newHash, userId]
       );
 
-      if (finishing) return await finishSignIn(req, res, { ...user, password_must_change: false });
+      if (finishing) return await finishSignIn(req, res, updated);
+      setSessionCookie(req, res, updated); // this browser stays signed in, the others do not
       res.json({ success: true, message: 'Password changed successfully.' });
     } catch (error) {
       console.error('Change password error:', error);
