@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { birthError, bloodPressureQuestion, isEmptyConsultation, phoneDigits, phoneError } from '../src/lib/inputRules.js';
+import { birthError, bloodPressureQuestion, isEmptyConsultation, phoneDigits, phoneError, vitalsError, vitalsQuestion } from '../src/lib/inputRules.js';
 
 test('phone numbers: Philippine mobile, landline and other countries', () => {
   for (const ok of ['', null, '0917 123 4567', '09171234567', '+63 917 123 4567', '639171234567', '(02) 8123-4567', '+63 2 8123 4567', '045 123 4567', '8123 4567', '+1 202 555 0100']) {
@@ -28,4 +28,19 @@ test('a consultation needs a text or a reading', () => {
   assert.equal(isEmptyConsultation({ assessment_plan: ' ', vitals: {} }), true);
   assert.equal(isEmptyConsultation({ vitals: { spo2: 98 } }), false);
   assert.equal(isEmptyConsultation({ assessment_plan: 'Rest' }), false);
+});
+
+test('vitals limits ask or refuse, and do nothing until a doctor approves them', () => {
+  // Made up numbers, not medical limits
+  const limits = { heart_rate: { askBelow: 20, askAbove: 30, blockBelow: 10, blockAbove: 40 }, spo2: { askBelow: 20 } };
+  assert.equal(vitalsQuestion({ heart_rate: 25 }, limits), null);
+  for (const edge of [20, 30]) assert.equal(vitalsQuestion({ heart_rate: edge }, limits), null);
+  assert.match(vitalsQuestion({ heart_rate: 31, spo2: 5 }, limits)!, /heart rate \(31\), SpO₂ \(5\)/);
+  assert.equal(vitalsQuestion({ spo2: 1000 }, limits), null);
+  assert.equal(vitalsError({ heart_rate: 40 }, limits), null);
+  assert.match(vitalsError({ heart_rate: 41 }, limits)!, /heart rate \(41\)/);
+  assert.match(vitalsError({ heart_rate: 0 }, limits)!, /heart rate \(0\)/);
+  assert.equal(vitalsError({ heart_rate: 9999 }), null);
+  assert.equal(vitalsQuestion({ heart_rate: 9999 }), null);
+  assert.match(vitalsQuestion({ bp_systolic: 120 })!, /diastolic number is missing/);
 });

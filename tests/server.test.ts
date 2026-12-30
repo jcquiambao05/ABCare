@@ -766,3 +766,66 @@ test('a name with HTML is shown as text in the password reset email', async () =
   assert.ok(html, 'the email has an HTML part');
   assert.doesNotMatch(html.replace(/=\r\n/g, ''), /<b>Test/);
 });
+
+test('bad clinic hours are refused, and the app keeps answering', async () => {
+  const hours = (change: object) => call(DOCTOR, 'POST', '/api/doctor-schedules', { day_of_week: 2, start_time: '09:00', end_time: '10:00', slot_duration_minutes: 30, max_patients_per_slot: 1, ...change });
+  for (const change of [{ slot_duration_minutes: -30 }, { slot_duration_minutes: 'x' }, { max_patients_per_slot: 0 }, { end_time: '08:00' }, { start_time: '9' }, { day_of_week: 7 }]) {
+    assert.equal((await hours(change)).status, 400, JSON.stringify(change));
+  }
+  assert.equal((await hours({})).status, 200);
+  await db.pool.query(`DELETE FROM doctor_schedules WHERE doctor_id = 'doctor-001'`);
+});
+
+test('a doctor cannot remove the clinic hours or blocked dates of another doctor', async () => {
+  await account('other-doc', 'admin');
+  await db.pool.query(`INSERT INTO doctor_schedules (id, doctor_id, day_of_week, start_time, end_time) VALUES ('other-s', 'other-doc', 1, '09:00', '10:00')`);
+  await db.pool.query(`INSERT INTO schedule_blocks (id, doctor_id, block_date) VALUES ('other-b', 'other-doc', CURRENT_DATE + 5)`);
+  assert.equal((await call(DOCTOR, 'DELETE', '/api/doctor-schedules/other-s')).status, 404);
+  assert.equal((await call(DOCTOR, 'DELETE', '/api/schedule-blocks/other-b')).status, 404);
+  const { rows: [left] } = await db.pool.query(`SELECT (SELECT COUNT(*) FROM doctor_schedules WHERE id = 'other-s')::int + (SELECT COUNT(*) FROM schedule_blocks WHERE id = 'other-b')::int AS n`);
+  assert.equal(left.n, 2);
+  await db.pool.query(`DELETE FROM doctor_schedules WHERE id = 'other-s'`);
+  await db.pool.query(`DELETE FROM schedule_blocks WHERE id = 'other-b'`);
+  await db.pool.query(`DELETE FROM admin_users WHERE id = 'other-doc'`);
+});
+
+test('a change to a record that does not exist is reported, and nothing is kept', async () => {
+  const files = (folderName: string) => { try { return readdirSync(path.join(folder, 'uploads', folderName)).length; } catch { return 0; } };
+  const before = ['patients', 'medications', 'signatures'].map(files);
+  const image = () => { const form = new FormData(); return form; };
+  const png = Buffer.from(PNG.split(',')[1], 'base64');
+  const photo = image(); photo.append('photo', new Blob([png], { type: 'image/png' }), 'a.png');
+  const medicine = image(); medicine.append('image', new Blob([png], { type: 'image/png' }), 'a.png');
+  const missing: [string, string, string, unknown?][] = [
+    [STAFF, 'POST', 'patients/none/profile-photo', photo], [STAFF, 'POST', 'patients/none/medical-history/image', medicine],
+    [STAFF, 'DELETE', 'patients/none'], [SUPERADMIN, 'POST', 'patients/none/restore'], [SUPERADMIN, 'DELETE', 'patients/none/permanent'],
+    [STAFF, 'PUT', 'consultation-records/none/save', { assessment_plan: 'x' }], [DOCTOR, 'PUT', 'consultation-records/none/mark'],
+    [DOCTOR, 'PATCH', 'consultation-records/none/doctor-notes', { doctor_notes: 'x' }], [STAFF, 'DELETE', 'consultation-records/none'],
+    [DOCTOR, 'DELETE', 'prescriptions/none'], [STAFF, 'POST', 'procedures', { patient_id: 'none', procedure_type: 'checkup', signature_data_url: PNG }],
+    [DOCTOR, 'PATCH', 'queue/none/status', { status: 'done' }], [DOCTOR, 'PATCH', 'queue/none/done'], [STAFF, 'PATCH', 'queue/none/remarks', { remarks: 'x' }],
+  ];
+  for (const [token, method, url, body] of missing) assert.equal((await call(token, method, `/api/${url}`, body)).status, 404, `${method} ${url}`);
+  await new Promise(r => setTimeout(r, 100));
+  assert.deepEqual(['patients', 'medications', 'signatures'].map(files), before);
+  assert.equal((await db.pool.query(`SELECT 1 FROM audit_logs WHERE entity_id = 'none'`)).rows.length, 0);
+});
+
+test('a new procedure is in the audit log, and only the doctor can name a custom one', async () => {
+  const custom = { patient_id: 'p2', procedure_type: 'custom', custom_type: 'Test procedure' };
+  assert.equal((await call(STAFF, 'POST', '/api/procedures', custom)).status, 403);
+  const { status, data } = await call(DOCTOR, 'POST', '/api/procedures', custom);
+  assert.equal(status, 200);
+  assert.equal((await db.pool.query(`SELECT 1 FROM audit_logs WHERE action = 'PROCEDURE_ADDED' AND entity_id = $1`, [data.id])).rows.length, 1);
+});
+
+test('a broken chat history gets an answer', async () => {
+  assert.equal((await call(STAFF, 'POST', '/api/chat', { message: 'How do I add a patient?', history: [null, 5, { parts: 'x' }] })).status, 200);
+});
+
+test('the app keeps running when the database closes its connections', async () => {
+  await call(STAFF, 'GET', '/api/patients');
+  await db.pool.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND datname = current_database()').catch(() => { /* may close one of this test */ });
+  await new Promise(r => setTimeout(r, 500));
+  assert.equal(server.exitCode, null);
+  assert.equal((await call(STAFF, 'GET', '/api/patients')).status, 200);
+});

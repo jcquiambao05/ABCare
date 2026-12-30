@@ -113,7 +113,7 @@ export function createAppointments(pool: Pool, now: () => Date = () => new Date(
       await db.query('COMMIT');
       return result;
     } catch (err) {
-      await db.query('ROLLBACK');
+      await db.query('ROLLBACK').catch(() => { /* the connection is lost */ });
       throw err;
     } finally { db.release(); }
   }
@@ -138,7 +138,8 @@ export function createAppointments(pool: Pool, now: () => Date = () => new Date(
     const counts = new Map<string, number>(booked.rows.map(r => [r.time, r.count]));
 
     const slots: Slot[] = [];
-    for (let m = toMinutes(schedule.start_time); m < toMinutes(schedule.end_time); m += schedule.slot_duration_minutes) {
+    const step = schedule.slot_duration_minutes > 0 ? schedule.slot_duration_minutes : 30; // 0 or less would never end
+    for (let m = toMinutes(schedule.start_time); m < toMinutes(schedule.end_time); m += step) {
       const time = toTime(m);
       const count = counts.get(time) ?? 0;
       const past = isPast(date, time);

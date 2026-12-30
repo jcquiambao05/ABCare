@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { Vitals } from '../lib/medical';
 import { useChanged, useUnsaved } from '../hooks/useUnsaved';
 import { formatDate, localDay } from '../lib/format';
-import { bloodPressureQuestion, EMPTY_CONSULTATION, isEmptyConsultation } from '../lib/inputRules';
+import { EMPTY_CONSULTATION, isEmptyConsultation, vitalsError, vitalsQuestion } from '../lib/inputRules';
 import type { ConsultationRecord } from '../types/index';
 import { Tooltip, TOOLTIPS } from './Tooltip';
 import { Button, ConfirmDialog, Input, Notice, Textarea } from './ui';
@@ -43,7 +43,7 @@ export default function ConsultationForm({ record, saving, error, onSave, onCanc
 
   useUnsaved('consultation', useChanged([date, findings, plan, vitals]));
 
-  const [empty, setEmpty] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   const [question, setQuestion] = useState<string | null>(null);
 
   const save = (confirmed = false) => {
@@ -51,10 +51,10 @@ export default function ConsultationForm({ record, saving, error, onSave, onCanc
       .filter(([, value]) => value?.trim() && !Number.isNaN(Number(value)))
       .map(([key, value]) => [key, Number(value)]);
     const draft: ConsultationDraft = { date, subjective_clinical_findings: findings, assessment_plan: plan, vitals: readings.length ? Object.fromEntries(readings) : null };
-    const nothing = isEmptyConsultation(draft);
-    setEmpty(nothing);
-    if (nothing) return;
-    const doubt = bloodPressureQuestion(draft.vitals);
+    const wrong = isEmptyConsultation(draft) ? EMPTY_CONSULTATION : vitalsError(draft.vitals);
+    setProblem(wrong);
+    if (wrong) return;
+    const doubt = vitalsQuestion(draft.vitals);
     if (doubt && !confirmed) { setQuestion(doubt); return; }
     setQuestion(null);
     onSave(draft);
@@ -79,13 +79,13 @@ export default function ConsultationForm({ record, saving, error, onSave, onCanc
         <Textarea label="Subjective and clinical findings" rows={4} value={findings} onChange={e => setFindings(e.target.value)} data-autofocus autoFocus />
         <Textarea label="Assessment and plan" rows={4} value={plan} onChange={e => setPlan(e.target.value)} />
       </div>
-      {empty && <Notice tone="danger">{EMPTY_CONSULTATION}</Notice>}
+      {problem && <Notice tone="danger">{problem}</Notice>}
       <div className="flex justify-end gap-2">
         <Button onClick={onCancel} disabled={saving}>Cancel</Button>
         <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Saving…' : record ? 'Save changes' : 'Save consultation'}</Button>
       </div>
       {question && (
-        <ConfirmDialog title="Check the blood pressure" message={question} confirmLabel="Save anyway" cancelLabel="Go back"
+        <ConfirmDialog title="Check the vitals" message={question} confirmLabel="Save anyway" cancelLabel="Go back"
           onCancel={() => setQuestion(null)} onConfirm={() => save(true)} />
       )}
     </form>

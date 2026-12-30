@@ -28,6 +28,11 @@ The first person to sign in to a default account sets its password and its authe
 | A removed Google address returned after a restart in Docker | The list is kept in the database |
 | One request with a wrong value type, sent without signing in, stopped the app | The type and length of each text are checked first, and one failed request does not stop the app |
 | An uploaded file was accepted by its name and stated type | The content of the file must be a JPEG, PNG, WebP or PDF. Refused files are deleted |
+| A lost database connection stopped the app | The app logs it and opens a new connection |
+| Clinic hours with a wrong slot length were accepted, and could freeze the app | Days, times, slot length and patients per slot are checked |
+| A doctor could remove the clinic hours and blocked dates of another doctor | A doctor can remove only their own |
+| Staff could add a custom procedure through the API | The server allows it for the doctor only. New procedures are in the audit log |
+| Changes to a record that does not exist were reported as saved | The app answers that the record was not found, and writes no audit entry |
 | Database error messages were shown to users | Users see a plain message. The technical message goes to the app log |
 | The name was not escaped in the password reset email | It is shown as text |
 | Nodemailer version with known vulnerabilities | Updated to version 10.6.11 |

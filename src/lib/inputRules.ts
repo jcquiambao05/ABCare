@@ -47,3 +47,38 @@ export function bloodPressureQuestion(vitals: Partial<Vitals> | null | undefined
   if (low === null) return 'The diastolic number is missing.';
   return low >= high ? `The diastolic number (${low}) is not lower than the systolic number (${high}).` : null;
 }
+
+export interface VitalLimit { askBelow?: number; askAbove?: number; blockBelow?: number; blockAbove?: number }
+export type VitalLimits = Partial<Record<keyof Vitals, VitalLimit>>;
+
+/**
+ * Limits for readings that are probably typing mistakes. Ask: the reading can still be saved. Block: it cannot.
+ * Empty until the clinic doctor approves the numbers. While it is empty, no reading is questioned or refused.
+ */
+export const VITAL_LIMITS: VitalLimits = {};
+
+const VITAL_NAMES: Record<keyof Vitals, string> = {
+  bp_systolic: 'systolic number', bp_diastolic: 'diastolic number', heart_rate: 'heart rate', temp_celsius: 'temperature',
+  spo2: 'SpO₂', weight_kg: 'weight', height_cm: 'height',
+};
+
+function readingsOutside(vitals: Partial<Vitals> | null | undefined, limits: VitalLimits, below: keyof VitalLimit, above: keyof VitalLimit): string[] {
+  return (Object.keys(VITAL_NAMES) as (keyof Vitals)[]).flatMap(key => {
+    const value = vitals?.[key] ?? null;
+    const limit = limits[key];
+    if (value === null || !limit) return [];
+    return value < (limit[below] ?? -Infinity) || value > (limit[above] ?? Infinity) ? [`${VITAL_NAMES[key]} (${value})`] : [];
+  });
+}
+
+/** An impossible reading, which is refused */
+export function vitalsError(vitals: Partial<Vitals> | null | undefined, limits: VitalLimits = VITAL_LIMITS): string | null {
+  const wrong = readingsOutside(vitals, limits, 'blockBelow', 'blockAbove');
+  return wrong.length ? `Check the ${wrong.join(' and the ')}. It cannot be saved.` : null;
+}
+
+/** Everything about the readings to confirm before saving */
+export function vitalsQuestion(vitals: Partial<Vitals> | null | undefined, limits: VitalLimits = VITAL_LIMITS): string | null {
+  const unusual = readingsOutside(vitals, limits, 'askBelow', 'askAbove');
+  return [bloodPressureQuestion(vitals), unusual.length ? `Unusual reading: ${unusual.join(', ')}. Is this correct?` : null].filter(Boolean).join(' ') || null;
+}

@@ -18,7 +18,7 @@ import { PAST_MEDICAL_LABELS, positiveFindings } from './src/lib/medical.js';
 import { EMPTY_CONSULTATION, isEmptyConsultation } from './src/lib/inputRules.js';
 import { AppointmentError, createAppointments, prepareAppointments } from './src/clinic/appointments.js';
 import { allergyMatch } from './src/clinic/allergies.js';
-import { checkBody, checkHistory, checkUpload, checkVitals, InputError, isDay, patientValues } from './src/clinic/inputChecks.js';
+import { checkBody, checkHistory, checkSchedule, checkUpload, checkVitals, InputError, isDay, patientValues } from './src/clinic/inputChecks.js';
 import { addDays, clinicToday, longDate, weekday } from './src/clinic/clinicDate.js';
 
 dotenv.config();
@@ -31,8 +31,11 @@ const authenticateToken = createAccessCheck(pool);
 
 // Set timezone for all connections so DATE columns don't shift
 pool.on('connect', (client) => {
-  client.query("SET timezone = 'Asia/Manila'");
+  // A lost connection must not stop the app. The pool opens a new one for the next request.
+  client.on('error', err => console.error('[ERROR] Database connection lost:', err.message));
+  client.query("SET timezone = 'Asia/Manila'").catch(() => { /* reported above */ });
 });
+pool.on('error', () => { /* reported above */ });
 
 // ── Timestamp filename helper ──────────────────────────────────────────────
 function generateTimestampFilename(ext: string): string {
@@ -478,14 +481,13 @@ async function startServer() {
   // Archive patient (staff or superadmin — soft delete, hidden from directory)
   app.delete("/api/patients/:id", authenticateToken, requireRole('staff', 'superadmin'), async (req, res) => {
     try {
-      const pRes = await pool.query('SELECT full_name FROM patients WHERE id=$1', [req.params.id]);
-      const name = pRes.rows[0]?.full_name || req.params.id;
       const archiverId = (req as any).user?.userId;
-      await pool.query(
-        'UPDATE patients SET archived=true, archived_at=NOW(), archived_by=$1 WHERE id=$2',
+      const { rows: [patient] } = await pool.query(
+        'UPDATE patients SET archived=true, archived_at=NOW(), archived_by=$1 WHERE id=$2 RETURNING full_name',
         [archiverId, req.params.id]
       );
-      await logAudit(req, 'ARCHIVE', 'patient', req.params.id, `Archived patient: ${name}`);
+      if (!patient) return res.status(404).json({ error: 'Patient not found' });
+      await logAudit(req, 'ARCHIVE', 'patient', req.params.id, `Archived patient: ${patient.full_name}`);
       res.json({ success: true });
     } catch (err) { fail(res, err); }
   });
@@ -493,7 +495,8 @@ async function startServer() {
   // Restore archived patient (superadmin only)
   app.post("/api/patients/:id/restore", authenticateToken, requireRole('superadmin'), async (req, res) => {
     try {
-      await pool.query('UPDATE patients SET archived=false, archived_at=NULL, archived_by=NULL WHERE id=$1', [req.params.id]);
+      const { rowCount } = await pool.query('UPDATE patients SET archived=false, archived_at=NULL, archived_by=NULL WHERE id=$1', [req.params.id]);
+      if (!rowCount) return res.status(404).json({ error: 'Patient not found' });
       await logAudit(req, 'RESTORE', 'patient', req.params.id, `Restored archived patient`);
       res.json({ success: true });
     } catch (err) { fail(res, err); }
@@ -504,18 +507,21 @@ async function startServer() {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const pRes = await client.query('SELECT full_name FROM patients WHERE id=$1', [req.params.id]);
-      const name = pRes.rows[0]?.full_name || req.params.id;
+      const { rows: [patient] } = await client.query('SELECT full_name FROM patients WHERE id=$1', [req.params.id]);
+      if (!patient) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ error: 'Patient not found' });
+      }
       // These logs point to appointments and do not cascade
       for (const table of ['appointment_status_log', 'sms_log']) {
         await client.query(`DELETE FROM ${table} WHERE appointment_id IN (SELECT id FROM appointments WHERE patient_id = $1)`, [req.params.id]);
       }
       await client.query('DELETE FROM patients WHERE id = $1', [req.params.id]);
       await client.query('COMMIT');
-      await logAudit(req, 'PERMANENT_DELETE', 'patient', req.params.id, `Permanently deleted patient: ${name}`);
+      await logAudit(req, 'PERMANENT_DELETE', 'patient', req.params.id, `Permanently deleted patient: ${patient.full_name}`);
       res.json({ success: true });
     } catch (err) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => { /* the connection is lost */ });
       fail(res, err);
     } finally { client.release(); }
   });
@@ -546,7 +552,8 @@ async function startServer() {
     if (!req.file) return res.status(400).json({ error: 'Choose a JPEG, PNG or WebP image.' });
     try {
       const filePath = `uploads/patients/${req.file.filename}`;
-      await pool.query('UPDATE patients SET profile_photo_path = $1 WHERE id = $2', [filePath, req.params.id]);
+      const { rowCount } = await pool.query('UPDATE patients SET profile_photo_path = $1 WHERE id = $2', [filePath, req.params.id]);
+      if (!rowCount) return res.status(404).json({ error: 'Patient not found' });
       res.json({ success: true, path: filePath });
     } catch (err) { fail(res, err); }
   });
@@ -581,7 +588,11 @@ async function startServer() {
     if (!req.file) return res.status(400).json({ error: 'Choose a JPEG, PNG or WebP image.' });
     try {
       const filePath = `uploads/medications/${req.file.filename}`;
-      await pool.query('UPDATE patient_medical_history SET maintenance_medications_image_path = $1 WHERE patient_id = $2', [filePath, req.params.id]);
+      // An older patient may have no history row yet. An unknown patient is refused by the database.
+      await pool.query(`
+        INSERT INTO patient_medical_history (patient_id, maintenance_medications_image_path) VALUES ($2, $1)
+        ON CONFLICT (patient_id) DO UPDATE SET maintenance_medications_image_path = EXCLUDED.maintenance_medications_image_path
+      `, [filePath, req.params.id]);
       res.json({ success: true, path: filePath });
     } catch (err) { fail(res, err); }
   });
@@ -661,7 +672,8 @@ async function startServer() {
         vitals ? JSON.stringify(vitals) : null,
         req.params.id
       ]);
-      if (saved) await logAudit(req, 'UPDATE', 'consultation_record', req.params.id, `Edited a consultation of ${await patientName(saved.patient_id)}`);
+      if (!saved) return res.status(404).json({ error: 'Consultation not found' });
+      await logAudit(req, 'UPDATE', 'consultation_record', req.params.id, `Edited a consultation of ${await patientName(saved.patient_id)}`);
       res.json({ success: true });
     } catch (err) { fail(res, err); }
   });
@@ -669,11 +681,12 @@ async function startServer() {
   // Mark — atomically sets reviewed=true and marked_at=NOW()
   app.put("/api/consultation-records/:id/mark", authenticateToken, requireRole('staff','admin'), async (req, res) => {
     try {
-      await pool.query(`
+      const { rowCount } = await pool.query(`
         UPDATE consultation_records
         SET reviewed=true, marked_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP
         WHERE id=$1
       `, [req.params.id]);
+      if (!rowCount) return res.status(404).json({ error: 'Consultation not found' });
       await logAudit(req, 'MARK_REVIEWED', 'consultation_record', req.params.id, `Marked consultation record as reviewed`);
       res.json({ success: true });
     } catch (err) { fail(res, err); }
@@ -681,7 +694,8 @@ async function startServer() {
 
   app.delete("/api/consultation-records/:id", authenticateToken, requireRole('staff'), async (req, res) => {
     try {
-      await pool.query('DELETE FROM consultation_records WHERE id = $1', [req.params.id]);
+      const { rowCount } = await pool.query('DELETE FROM consultation_records WHERE id = $1', [req.params.id]);
+      if (!rowCount) return res.status(404).json({ error: 'Consultation not found' });
       await logAudit(req, 'DELETE', 'consultation_record', req.params.id, `Deleted consultation record`);
       res.json({ success: true });
     } catch (err) { fail(res, err); }
@@ -691,7 +705,8 @@ async function startServer() {
   app.patch("/api/consultation-records/:id/doctor-notes", authenticateToken, requireRole('admin'), async (req, res) => {
     try {
       const { rows: [saved] } = await pool.query('UPDATE consultation_records SET doctor_notes=$1, updated_at=CURRENT_TIMESTAMP WHERE id=$2 RETURNING patient_id', [req.body.doctor_notes || null, req.params.id]);
-      if (saved) await logAudit(req, 'UPDATE', 'consultation_record', req.params.id, `Edited the doctor notes of a consultation of ${await patientName(saved.patient_id)}`);
+      if (!saved) return res.status(404).json({ error: 'Consultation not found' });
+      await logAudit(req, 'UPDATE', 'consultation_record', req.params.id, `Edited the doctor notes of a consultation of ${await patientName(saved.patient_id)}`);
       res.json({ success: true });
     } catch (err) { fail(res, err); }
   });
@@ -711,8 +726,12 @@ async function startServer() {
     if (procedure_type === 'custom' && !custom_type?.trim()) {
       return res.status(400).json({ error: 'Write the name of the procedure.' });
     }
+    if (procedure_type === 'custom' && (req as any).user?.role !== 'admin') {
+      return res.status(403).json({ error: 'Only the doctor can add a procedure that is not on the list.' });
+    }
+    let signaturePath: string | null = null;
+    let saved = false;
     try {
-      let signaturePath: string | null = null;
       if (signature_data_url) {
         signaturePath = saveSignature(signature_data_url);
         if (!signaturePath) return res.status(400).json({ error: SIGNATURE_ERROR });
@@ -721,8 +740,11 @@ async function startServer() {
         INSERT INTO procedures (patient_id, procedure_type, custom_type, description, consent_form_data, signature_path)
         VALUES ($1,$2,$3,$4,$5,$6) RETURNING *
       `, [patient_id, procedure_type, custom_type?.trim() || null, description?.trim() || null, JSON.stringify(consent_form_data||{}), signaturePath]);
+      saved = true;
+      await logAudit(req, 'PROCEDURE_ADDED', 'procedure', r.rows[0].id, `Added procedure "${custom_type?.trim() || procedure_type}" for ${await patientName(patient_id)}`);
       res.json(r.rows[0]);
     } catch (err) { fail(res, err); }
+    finally { if (signaturePath && !saved) fs.rmSync(signaturePath, { force: true }); } // no procedure points to it
   });
 
   // ── Prescriptions ──────────────────────────────────────────────────────
@@ -777,7 +799,8 @@ async function startServer() {
 
   app.delete("/api/prescriptions/:id", authenticateToken, requireRole('admin'), async (req, res) => {
     try {
-      await pool.query('DELETE FROM prescriptions WHERE id = $1', [req.params.id]);
+      const { rowCount } = await pool.query('DELETE FROM prescriptions WHERE id = $1', [req.params.id]);
+      if (!rowCount) return res.status(404).json({ error: 'Prescription not found' });
       await logAudit(req, 'DELETE', 'prescription', req.params.id, `Deleted prescription`);
       res.json({ success: true });
     } catch (err) { fail(res, err); }
@@ -844,7 +867,7 @@ async function startServer() {
       for (const e of entries) await client.query('UPDATE queue SET position=$1 WHERE id=$2', [e.position, e.id]);
       await client.query('COMMIT');
       res.json({ success: true });
-    } catch (err) { await client.query('ROLLBACK'); fail(res, err); }
+    } catch (err) { await client.query('ROLLBACK').catch(() => { /* the connection is lost */ }); fail(res, err); }
     finally { client.release(); }
   });
 
@@ -852,21 +875,24 @@ async function startServer() {
     const { status } = req.body;
     if (!['waiting','in_consultation','done'].includes(status)) return res.status(400).json({ error: 'Invalid status' });
     try {
-      await pool.query('UPDATE queue SET status=$1 WHERE id=$2', [status, req.params.id]);
+      const { rowCount } = await pool.query('UPDATE queue SET status=$1 WHERE id=$2', [status, req.params.id]);
+      if (!rowCount) return res.status(404).json({ error: 'Queue entry not found' });
       res.json({ success: true });
     } catch (err) { fail(res, err); }
   });
 
   app.patch("/api/queue/:id/done", authenticateToken, requireRole('admin'), async (req, res) => {
     try {
-      await pool.query("UPDATE queue SET status='done' WHERE id=$1", [req.params.id]);
+      const { rowCount } = await pool.query("UPDATE queue SET status='done' WHERE id=$1", [req.params.id]);
+      if (!rowCount) return res.status(404).json({ error: 'Queue entry not found' });
       res.json({ success: true });
     } catch (err) { fail(res, err); }
   });
 
   app.patch("/api/queue/:id/remarks", authenticateToken, requireRole('staff','admin'), async (req, res) => {
     try {
-      await pool.query('UPDATE queue SET remarks=$1 WHERE id=$2', [req.body.remarks||null, req.params.id]);
+      const { rowCount } = await pool.query('UPDATE queue SET remarks=$1 WHERE id=$2', [req.body.remarks||null, req.params.id]);
+      if (!rowCount) return res.status(404).json({ error: 'Queue entry not found' });
       res.json({ success: true });
     } catch (err) { fail(res, err); }
   });
@@ -932,6 +958,7 @@ async function startServer() {
       return res.status(400).json({ error: 'day_of_week, start_time, and end_time are required' });
     }
     try {
+      checkSchedule(req.body);
       const r = await pool.query(
         `INSERT INTO doctor_schedules (doctor_id, day_of_week, start_time, end_time, slot_duration_minutes, max_patients_per_slot, is_active)
          VALUES ($1,$2,$3,$4,$5,$6,$7)
@@ -942,7 +969,7 @@ async function startServer() {
            max_patients_per_slot = EXCLUDED.max_patients_per_slot,
            is_active = EXCLUDED.is_active
          RETURNING *`,
-        [doctorId, day_of_week, start_time, end_time, slot_duration_minutes || 30, max_patients_per_slot || 1, is_active !== false]
+        [doctorId, day_of_week, start_time, end_time, slot_duration_minutes ?? 30, max_patients_per_slot ?? 1, is_active !== false]
       );
       res.json(r.rows[0]);
     } catch (err) { fail(res, err); }
@@ -951,7 +978,8 @@ async function startServer() {
   // Delete a schedule slot
   app.delete("/api/doctor-schedules/:id", authenticateToken, requireRole('admin','superadmin'), async (req, res) => {
     try {
-      await pool.query('DELETE FROM doctor_schedules WHERE id = $1', [req.params.id]);
+      const { rowCount } = await pool.query('DELETE FROM doctor_schedules WHERE id = $1 AND doctor_id = $2', [req.params.id, (req as any).user?.userId]);
+      if (!rowCount) return res.status(404).json({ error: 'Clinic hours not found' });
       res.json({ success: true });
     } catch (err) { fail(res, err); }
   });
@@ -985,7 +1013,8 @@ async function startServer() {
   // Remove a blocked date
   app.delete("/api/schedule-blocks/:id", authenticateToken, requireRole('admin','superadmin'), async (req, res) => {
     try {
-      await pool.query('DELETE FROM schedule_blocks WHERE id = $1', [req.params.id]);
+      const { rowCount } = await pool.query('DELETE FROM schedule_blocks WHERE id = $1 AND doctor_id = $2', [req.params.id, (req as any).user?.userId]);
+      if (!rowCount) return res.status(404).json({ error: 'Blocked date not found' });
       res.json({ success: true });
     } catch (err) { fail(res, err); }
   });
@@ -1404,7 +1433,8 @@ Be professional, concise, and practical. You are a clinical workflow tool, not a
     if (history && Array.isArray(history)) {
       const recent = history.slice(-6);
       for (const h of recent) {
-        messages.push({ role: h.role === 'model' ? 'assistant' : 'user', content: h.parts?.[0]?.text || h.text || '' });
+        const text = h?.parts?.[0]?.text || h?.text;
+        if (typeof text === 'string') messages.push({ role: h.role === 'model' ? 'assistant' : 'user', content: text });
       }
     }
     messages.push({ role: 'user', content: message });

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { calcAge } from '../lib/format.js';
-import { birthError, MAX_AGE, phoneError } from '../lib/inputRules.js';
+import { birthError, MAX_AGE, phoneError, vitalsError } from '../lib/inputRules.js';
 import { clinicToday } from './clinicDate.js';
 
 export class InputError extends Error {}
@@ -68,12 +68,24 @@ export function patientValues(body: any, savedPhone: string | null = null) {
 
 const VITALS = ['bp_systolic', 'bp_diastolic', 'temp_celsius', 'heart_rate', 'spo2', 'weight_kg', 'height_cm'];
 
-/** Known readings that are numbers. Medical limits are not here: a doctor must approve them first. */
+/** Known readings that are numbers and inside the approved limits, see VITAL_LIMITS */
 export function checkVitals(vitals: unknown): void {
   if (vitals === null || vitals === undefined) return;
   const valid = typeof vitals === 'object' && !Array.isArray(vitals)
     && Object.entries(vitals).every(([key, v]) => VITALS.includes(key) && (v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0)));
   if (!valid) throw new InputError('Check the vitals. Use numbers only.');
+  const impossible = vitalsError(vitals);
+  if (impossible) throw new InputError(impossible);
+}
+
+/** Weekly clinic hours of a doctor. A missing slot length or number of patients gets the default. */
+export function checkSchedule(body: any): void {
+  const whole = (value: unknown, min: number, max: number) => Number.isInteger(value) && (value as number) >= min && (value as number) <= max;
+  const isTime = (value: unknown) => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(value);
+  if (!whole(body.day_of_week, 0, 6)) throw new InputError('Check the day of the clinic hours.');
+  if (!isTime(body.start_time) || !isTime(body.end_time) || body.end_time <= body.start_time) throw new InputError('Check the clinic hours. The end must be after the start.');
+  if (!whole(body.slot_duration_minutes ?? 30, 5, 480)) throw new InputError('Check the slot length.');
+  if (!whole(body.max_patients_per_slot ?? 1, 1, 100)) throw new InputError('Check the number of patients per slot.');
 }
 
 /** Checkbox groups of the medical history */
