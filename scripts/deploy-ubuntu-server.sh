@@ -31,8 +31,14 @@ if [ "$EUID" -ne 0 ]; then
 fi
 
 # ── Get domain/IP from user ───────────────────────────────
-read -p "Enter your domain name or server IP (e.g. clinic.example.com or 192.168.1.100): " SERVER_DOMAIN
-read -p "Enter your email for SSL certificate (leave blank if using IP): " SSL_EMAIL
+echo "Address for staff. Press Enter for abccare.internal, which works inside the clinic network only."
+echo "Or type a public domain that points to this server, such as clinic.example.com."
+read -r -p "Address [abccare.internal]: " SERVER_DOMAIN
+SERVER_DOMAIN=${SERVER_DOMAIN:-abccare.internal}
+SSL_EMAIL=""
+if [[ $SERVER_DOMAIN != *.internal ]]; then
+  read -r -p "Enter your email for SSL certificate (leave blank if using IP): " SSL_EMAIL
+fi
 read -p "Enter the path to clone the repo (default: /opt/abccare): " INSTALL_DIR
 INSTALL_DIR=${INSTALL_DIR:-/opt/abccare}
 
@@ -48,7 +54,7 @@ info "Step 1/10 — Updating system packages..."
 apt-get update -qq
 apt-get upgrade -y -qq
 apt-get install -y -qq \
-  curl wget git ufw fail2ban \
+  curl wget git ufw fail2ban cron \
   nginx certbot python3-certbot-nginx \
   ca-certificates gnupg lsb-release \
   unattended-upgrades apt-listchanges
@@ -206,7 +212,9 @@ log "Nginx configured"
 info "Step 7/10 — Setting up SSL..."
 
 # Check if it's an IP address (can't use Let's Encrypt with IP)
-if [[ $SERVER_DOMAIN =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+if [[ $SERVER_DOMAIN == *.internal ]]; then
+  info "The clinic certificate is made after the firewall step"
+elif [[ $SERVER_DOMAIN =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   warn "IP address detected — skipping Let's Encrypt SSL"
   warn "For production, use a domain name and re-run: certbot --nginx -d yourdomain.com"
 else
@@ -237,6 +245,10 @@ ufw deny "$APP_PORT/tcp"
 ufw deny 5433/tcp
 ufw --force enable
 log "Firewall configured (SSH, HTTP, HTTPS only)"
+
+if [[ $SERVER_DOMAIN == *.internal ]]; then
+  CLINIC_HOST="$SERVER_DOMAIN" bash "$INSTALL_DIR/scripts/setup-local-dns.sh"
+fi
 
 # ============================================================
 # STEP 9 — Fail2Ban (Brute Force Protection)
@@ -338,9 +350,9 @@ fi
 echo ""
 echo "📋 Next steps:"
 echo "   1. Edit $INSTALL_DIR/.env — add EMAIL_PASS, SMS_API_KEY"
-echo "   2. Change default passwords in the app"
+echo "   2. Sign in to each account with its temporary password, shown below"
 echo "   3. Review docs/security-audit.md for remaining issues"
 echo "   4. Run: docker compose logs -f  (to monitor)"
 echo ""
-warn "⚠️  IMPORTANT: Change all default passwords immediately!"
+docker compose exec -T app node build/first-passwords.js || warn "The first passwords were not set. Run: bash manage.sh first-passwords"
 warn "⚠️  Review .env and ensure no test credentials are used"

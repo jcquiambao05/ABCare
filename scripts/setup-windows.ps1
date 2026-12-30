@@ -74,5 +74,6 @@ if (-not $ready) {
 }
 
 Write-Host "[OK] ABCare OmniFlow is running: $url" -ForegroundColor Green
-Write-Host "Sign in with a default account and change every default password." -ForegroundColor Yellow
+# Accounts without their own password get a random temporary one, shown once
+Invoke-Checked "First passwords" { docker compose exec -T app node build/first-passwords.js }
 Start-Process $url

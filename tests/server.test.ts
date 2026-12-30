@@ -1,6 +1,6 @@
 /** Starts the real server in an empty folder, so it cannot read .env or write to uploads/. */
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createTcpServer, type AddressInfo } from 'node:net';
@@ -12,14 +12,15 @@ import jwt from 'jsonwebtoken';
 import speakeasy from 'speakeasy';
 import { freePlaces, googleAccount, GoogleSignInError, prepareAccounts } from '../src/auth/accounts.js';
 import { startTestDb } from './testDb.js';
+import { JWT_SECRET, startTestServer } from './testServer.js';
 
-const JWT_SECRET = 'test-secret-that-is-longer-than-32-characters';
 const tokenOf = (id: string, role: string) => jwt.sign({ userId: id, email: `${role}@test.local`, role }, JWT_SECRET);
 const STAFF = tokenOf('staff-001', 'staff');
 const DOCTOR = tokenOf('doctor-001', 'admin');
 const SUPERADMIN = tokenOf('superadmin-001', 'superadmin');
 
 let db: Awaited<ReturnType<typeof startTestDb>>;
+let app: Awaited<ReturnType<typeof startTestServer>>;
 let server: ChildProcess;
 let base = '';
 const folder = mkdtempSync(path.join(tmpdir(), 'abccare-test-'));
@@ -58,10 +59,6 @@ const smtp = createTcpServer(socket => {
   });
 });
 
-const freePort = () => new Promise<number>(resolve => {
-  const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address() as AddressInfo; s.close(() => resolve(port)); });
-});
-
 async function call(token: string, method: string, url: string, body?: unknown) {
   const form = body instanceof FormData;
   const res = await fetch(base + url, {
@@ -78,28 +75,15 @@ before(async () => {
   await db.pool.query(`INSERT INTO consultation_records (id, patient_id, assessment_plan, doctor_notes) VALUES ('c1', 'p1', 'Rest', 'PRIVATE-NOTE')`);
   await new Promise<void>(resolve => ollama.listen(0, '127.0.0.1', resolve));
   await new Promise<void>(resolve => smtp.listen(0, '127.0.0.1', resolve));
-  const port = await freePort();
-  base = `http://127.0.0.1:${port}`;
-  let output = '';
-  server = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), path.resolve('server.ts')], {
-    cwd: folder,
-    env: {
-      PATH: process.env.PATH, NODE_ENV: 'production', TZ: 'Asia/Manila', PORT: String(port), DATABASE_URL: db.url, JWT_SECRET,
-      SESSION_SECRET: JWT_SECRET, CLINIC_ADDRESS: 'Test address', DOCTOR_PRC_NUMBER: 'TEST-1', GOOGLE_ALLOWED_EMAILS: ' Old@Test.local,,old@test.local', TRUST_PROXY: 'loopback',
-      EMAIL_HOST: '127.0.0.1', EMAIL_PORT: String((smtp.address() as AddressInfo).port), EMAIL_USER: 'test', EMAIL_PASS: 'test',
-      OLLAMA_HOST: `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`,
-    },
+  app = await startTestServer(folder, db.url, {
+    CLINIC_ADDRESS: 'Test address', DOCTOR_PRC_NUMBER: 'TEST-1', GOOGLE_ALLOWED_EMAILS: ' Old@Test.local,,old@test.local', TRUST_PROXY: 'loopback',
+    EMAIL_HOST: '127.0.0.1', EMAIL_PORT: String((smtp.address() as AddressInfo).port), EMAIL_USER: 'test', EMAIL_PASS: 'test',
+    OLLAMA_HOST: `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`,
   });
-  server.stdout!.on('data', d => { output += d; });
-  server.stderr!.on('data', d => { output += d; });
-  for (let tries = 0; ; tries++) {
-    try { if ((await fetch(`${base}/api/health`)).ok) break; } catch { /* still starting */ }
-    if (tries > 60 || server.exitCode !== null) throw new Error(`Server did not start:\n${output}`);
-    await new Promise(r => setTimeout(r, 500));
-  }
+  ({ base, server } = app);
 });
 after(async () => {
-  if (server && server.exitCode === null) { server.kill(); await new Promise(r => server.once('exit', r)); }
+  await app?.stop();
   ollama.close();
   smtp.close();
   await db?.stop();
@@ -828,4 +812,12 @@ test('the app keeps running when the database closes its connections', async () 
   await new Promise(r => setTimeout(r, 500));
   assert.equal(server.exitCode, null);
   assert.equal((await call(STAFF, 'GET', '/api/patients')).status, 200);
+});
+
+test('there is no page that says whether an email code is right', async () => {
+  const code = '123456';
+  await db.pool.query(`UPDATE admin_users SET reset_token = encode(sha256($1::bytea), 'hex'), reset_token_expiry = NOW() + INTERVAL '5 minutes' WHERE id = 'staff-001'`, [code]);
+  const page = async (token: string) => { const res = await fetch(`${base}/reset-password?token=${token}`); return [res.status, await res.text()].join(); };
+  assert.equal(await page(code), await page('654321'));
+  await db.pool.query(`UPDATE admin_users SET reset_token = NULL, reset_token_expiry = NULL WHERE id = 'staff-001'`);
 });

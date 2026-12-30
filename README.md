@@ -37,6 +37,8 @@ See [docs/windows-setup.md](docs/windows-setup.md).
 sudo bash scripts/deploy-ubuntu-server.sh
 ```
 
+The script asks for the address of the app. The default is `https://abccare.internal`, which works inside the clinic network only. See [docs/local-dns.md](docs/local-dns.md) for the router and the devices.
+
 Read [docs/security-audit.md](docs/security-audit.md) before using the system with real patient data.
 
 ### Slow PCs
@@ -49,15 +51,15 @@ Build the app on a fast PC and copy the result.
 
 Use a current browser. The page styling needs Chrome 111 or later, or an equivalent version of another browser.
 
-## Default accounts
+## First accounts
 
-| Role | Sign in name | Password |
-|------|--------------|----------|
-| Superadmin | `adminabcare` | `Admin@ABCare2026` |
-| Doctor | `doctor@abcclinic.com` | `Doctor@ABC2026!` |
-| Staff | `staff@abcclinic.com` | `Staff@ABC2026!` |
+| Role | Sign in name |
+|------|--------------|
+| Superadmin | `adminabcare` |
+| Doctor | `doctor@abcclinic.com` |
+| Staff | `staff@abcclinic.com` |
 
-These passwords are public. Right after installation, sign in to all three accounts. Each first sign in asks for two things:
+The setup script gives each account a random temporary password and shows it once. Write them down. Each first sign in asks for two things:
 
 1. Choose whether to use an authenticator app, such as Google Authenticator. If you use one, scan the QR code and enter the 6-digit code. Every later sign in then needs a code from that app. You can change this later in Settings.
 2. Set a new password of at least 12 characters.
@@ -90,6 +92,7 @@ If email is not set up, users who forget the password ask the superadmin for a t
 | `bash manage.sh reset-mfa <email>` | Remove a lost authenticator from an account |
 | `bash manage.sh unlock <email>` | Unlock an account after 5 wrong passwords |
 | `bash manage.sh reset-password <email>` | Set a temporary password for an account |
+| `bash manage.sh first-passwords` | Give accounts that have no password of their own a random temporary one. `start` does this too |
 | `bash manage.sh security` | Check for secrets before a git push |
 
 Run `bash manage.sh help` for the full list. Backups are saved in `backups/`. They are also copied to a USB drive that has a folder named `ABCBACKUP`.
@@ -143,22 +146,24 @@ bash manage.sh dev       # starts Supabase and the app
 bash manage.sh dev-stop  # stops the app. Add --all to stop Supabase
 ```
 
-Run the tests with `npm test`. They need Docker, and use a temporary database that is removed afterwards.
+Run the tests with `npm test`, and the browser tests with `npm run test:browser`. They need Docker, and use a temporary database that is removed afterwards. The browser tests also need a test browser, installed once with `npx playwright install --only-shell chromium`.
 
 On a new Supabase database, load the schema once:
 
 ```bash
 psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -f database/full_schema.sql
+npm run first-passwords   # shows a temporary password for each account
 ```
 
 ## Database files
 
 | File | Purpose |
 |------|---------|
-| `database/full_schema.sql` | All 20 tables, indexes and default accounts. Docker loads it on first start |
+| `database/full_schema.sql` | All 20 tables, indexes and first accounts. Docker loads it on first start |
 | `database/seed_demo_data.sql` | Fictional demo patients |
 | `database/seed_demo_activity.sql` | Fictional visits, appointments and records that fill the dashboard. Run it after `seed_demo_data.sql`. Run it again to refresh the dates |
-| `database/patient_verification_migration.sql` | Changes for databases created before patient verification was added |
+| `database/old/schema-2026-05-13.sql` | Tables as of 13 May 2026, used by the upgrade tests only |
+| `database/patient_verification_migration.sql` | Earlier manual changes. Not needed: the app upgrades databases created since 13 May 2026 when it starts |
 
 ## Roles
 
@@ -186,7 +191,7 @@ psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -f database/full_sc
 ```
 ├── manage.sh             Setup, start, stop, backup and development commands
 ├── scripts/              Windows setup, server deployment, local DNS, secret check
-├── docs/                 Windows guide and security audit
+├── docs/                 Windows guide, clinic network guide and security audit
 ├── server.ts             Express server and API routes
 ├── src/ai/               Ollama client
 ├── src/auth/             Sign in, signup and password routes

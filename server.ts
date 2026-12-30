@@ -11,12 +11,13 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import compression from 'compression';
 import { AiOfflineError, askOllama, isOllamaOnline, requireOllama } from './src/ai/ollama.js';
-import { prepareAccounts } from './src/auth/accounts.js';
+import { prepareAccounts, UNSAFE_PASSWORD_HASHES } from './src/auth/accounts.js';
 import { createAccessCheck } from './src/auth/session.js';
 import { logoSvg } from './src/lib/logo.js';
 import { PAST_MEDICAL_LABELS, positiveFindings } from './src/lib/medical.js';
 import { EMPTY_CONSULTATION, isEmptyConsultation } from './src/lib/inputRules.js';
 import { AppointmentError, createAppointments, prepareAppointments } from './src/clinic/appointments.js';
+import { upgradeDatabase } from './src/clinic/upgradeDatabase.js';
 import { allergyMatch } from './src/clinic/allergies.js';
 import { checkBody, checkHistory, checkSchedule, checkUpload, checkVitals, InputError, isDay, patientValues } from './src/clinic/inputChecks.js';
 import { addDays, clinicToday, longDate, weekday } from './src/clinic/clinicDate.js';
@@ -115,23 +116,17 @@ function fail(res: express.Response, err: unknown) {
 }
 
 // ── DB init ────────────────────────────────────────────────────────────────
-// Hashes of the public default passwords in database/full_schema.sql
-const DEFAULT_PASSWORD_HASHES = [
-  '$2b$12$C2OVqQFQJc38IJ.dw.NBhOXf3/kZtcL4InN5oBcqhA36X4LgsYftC',
-  '$2b$12$UPmu9L9wjf.Suq9Y9i0RMeAreKQws1VwEuSaKjDPJYnH0sMDsaUba',
-  '$2b$12$ibbfQisjl1nsnx50Xv9q0.wVa1baNl5ZdbdtsMjOqbAVg2iwPXPRa',
-];
-
 const initDb = async () => {
   try {
     const client = await pool.connect();
     console.log("✅ Connected to PostgreSQL/Supabase successfully.");
+    await upgradeDatabase(client);
     await prepareAccounts(client);
     const { rows } = await client.query("SELECT to_regclass('admin_users') AS t");
     if (rows[0].t) {
       await client.query(
         'UPDATE admin_users SET password_must_change = TRUE WHERE password_hash = ANY($1) AND password_must_change IS NOT TRUE',
-        [DEFAULT_PASSWORD_HASHES]
+        [UNSAFE_PASSWORD_HASHES]
       );
     }
     await prepareAppointments(client);
@@ -1531,83 +1526,6 @@ Be factual. Only use information provided. Do not invent details.`;
   });
 
   // ── Appointment tokens — confirmation page ─────────────────────────────
-  // GET /reset-password?token=xxx — serve the password reset page
-  app.get("/reset-password", async (req, res) => {
-    const { token } = req.query as { token: string };
-
-    if (!token) {
-      return res.send(publicPageHtml('Invalid Link', '<h1>Invalid Link</h1><p>This password reset link is invalid. Please request a new one from the sign in page.</p><p><a href="/">Back to sign in</a></p>'));
-    }
-
-    // Validate token exists and is not expired
-    try {
-      const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-      const r = await pool.query(
-        'SELECT id FROM admin_users WHERE reset_token = $1 AND reset_token_expiry > NOW()',
-        [tokenHash]
-      );
-      if (!r.rows[0]) {
-        return res.send(publicPageHtml('Link Expired', '<h1>Link Expired</h1><p>This password reset link has expired or already been used. Please request a new one.</p><p><a href="/">Back to sign in</a></p>'));
-      }
-    } catch {
-      return res.send(publicPageHtml('Error', '<h1>Something went wrong</h1><p>Please try again or contact your administrator.</p>'));
-    }
-
-    // Serve the reset form
-    res.send(publicPageHtml('Reset Password', `
-      <h1>Set New Password</h1>
-      <p>Use at least 12 characters, with an uppercase letter, a lowercase letter, a number and a special character.</p>
-      <div id="msg" role="status"></div>
-      <form id="resetForm">
-        <input type="hidden" id="token" value="${escapeText(token)}">
-        <label for="password">New password</label>
-        <input type="password" id="password" required minlength="12" autocomplete="new-password">
-        <label for="confirm">Confirm new password</label>
-        <input type="password" id="confirm" required minlength="12" autocomplete="new-password">
-        <p class="note error" id="matchHint" role="alert" style="display:none">The passwords do not match.</p>
-        <button type="submit" id="submitBtn">Set New Password</button>
-      </form>
-      <p class="small"><a href="/">Back to sign in</a></p>
-      <script>
-        const form = document.getElementById('resetForm');
-        const pw = document.getElementById('password');
-        const conf = document.getElementById('confirm');
-        const hint = document.getElementById('matchHint');
-        const msg = document.getElementById('msg');
-        const btn = document.getElementById('submitBtn');
-
-        conf.addEventListener('input', () => {
-          hint.style.display = pw.value && conf.value && pw.value !== conf.value ? 'block' : 'none';
-        });
-
-        form.addEventListener('submit', async (e) => {
-          e.preventDefault();
-          if (pw.value !== conf.value) { hint.style.display = 'block'; return; }
-          btn.disabled = true; btn.textContent = 'Saving';
-          try {
-            const res = await fetch('/api/auth/reset-password', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ token: document.getElementById('token').value, newPassword: pw.value })
-            });
-            const data = await res.json();
-            if (res.ok) {
-              msg.innerHTML = '<div class="note success">Your password was changed. Opening the sign in page.</div>';
-              form.style.display = 'none';
-              setTimeout(() => window.location.href = '/', 2500);
-            } else {
-              msg.innerHTML = '<div class="note error">' + (data.error || 'Failed to reset password') + '</div>';
-              btn.disabled = false; btn.textContent = 'Set New Password';
-            }
-          } catch {
-            msg.innerHTML = '<div class="note error">Network error. Please try again.</div>';
-            btn.disabled = false; btn.textContent = 'Set New Password';
-          }
-        });
-      </script>
-    `));
-  });
-
   // GET /confirm?token=xxx — serve the confirmation page
   app.get("/confirm", async (req, res) => {
     const { token } = req.query as { token: string };
@@ -1847,10 +1765,10 @@ Be factual. Only use information provided. Do not invent details.`;
                    VALUES ($1, $2, 'no_show_followup', $3)`,
                   [row.id, phone, smsStatus]
                 );
-                console.log(`[CRON] No-show follow-up SMS ${smsStatus} to ${phone}`);
+                console.log(`[CRON] No-show follow-up SMS ${smsStatus} for appointment ${row.id}`);
               } else {
                 // SMS not configured — log to console for dev
-                console.log(`[CRON] No-show follow-up (SMS not configured) → ${phone}: ${message}`);
+                console.log(`[CRON] SMS is not set up. No follow-up was sent for appointment ${row.id}`);
                 await pool.query(
                   `INSERT INTO sms_log (appointment_id, phone_number, message_type, status)
                    VALUES ($1, $2, 'no_show_followup', 'simulated')`,
@@ -1886,7 +1804,7 @@ Be factual. Only use information provided. Do not invent details.`;
             [appointmentId, phone, messageType, status]
           );
         } else {
-          console.log(`[SMS] ${messageType} to ${phone}: ${message.slice(0, 80)}...`);
+          console.log(`[SMS] SMS is not set up. ${messageType} was not sent for appointment ${appointmentId}`);
           await pool.query(
             'INSERT INTO sms_log (appointment_id, phone_number, message_type, status) VALUES ($1,$2,$3,$4)',
             [appointmentId, phone, messageType, 'simulated']
@@ -1902,7 +1820,7 @@ Be factual. Only use information provided. Do not invent details.`;
         FROM appointments a JOIN patients p ON p.id = a.patient_id
         WHERE a.status = 'pending'
           AND a.appointment_date = CURRENT_DATE + INTERVAL '2 days'
-          AND a.id NOT IN (SELECT appointment_id FROM sms_log WHERE message_type = 'reminder_48h')
+          AND NOT EXISTS (SELECT 1 FROM sms_log s WHERE s.appointment_id = a.id AND s.message_type = 'reminder_48h' AND s.sent_at >= CURRENT_DATE)
           AND p.contact_number IS NOT NULL
       `);
       for (const appt of pending48.rows) {
@@ -1917,7 +1835,7 @@ Be factual. Only use information provided. Do not invent details.`;
         FROM appointments a JOIN patients p ON p.id = a.patient_id
         WHERE a.status = 'confirmed'
           AND a.appointment_date = CURRENT_DATE + INTERVAL '1 day'
-          AND a.id NOT IN (SELECT appointment_id FROM sms_log WHERE message_type = 'courtesy_24h')
+          AND NOT EXISTS (SELECT 1 FROM sms_log s WHERE s.appointment_id = a.id AND s.message_type = 'courtesy_24h' AND s.sent_at >= CURRENT_DATE)
           AND p.contact_number IS NOT NULL
       `);
       for (const appt of confirmed24.rows) {

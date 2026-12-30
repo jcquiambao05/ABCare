@@ -36,19 +36,20 @@ The script does the following:
 1. Checks Docker.
 2. Creates `.env` with random secrets, if the file does not exist.
 3. Builds or loads the app, then starts it.
-4. Opens http://localhost:3100 when the app is ready.
+4. Shows a temporary password for each account.
+5. Opens http://localhost:3100 when the app is ready.
 
 The first run downloads files from the internet and takes longer than later runs.
 
 ## 4. Sign in and change the passwords
 
-| Role | Sign in name | Password |
-|------|--------------|----------|
-| Superadmin | `adminabcare` | `Admin@ABCare2026` |
-| Doctor | `doctor@abcclinic.com` | `Doctor@ABC2026!` |
-| Staff | `staff@abcclinic.com` | `Staff@ABC2026!` |
+| Role | Sign in name |
+|------|--------------|
+| Superadmin | `adminabcare` |
+| Doctor | `doctor@abcclinic.com` |
+| Staff | `staff@abcclinic.com` |
 
-These passwords are public. Right after installation, sign in to all three accounts. Each first sign in asks for two things:
+The setup script gives each account a random temporary password and shows it once. Write them down. Each first sign in asks for two things:
 
 1. Choose whether to use an authenticator app, such as Google Authenticator. If you use one, scan the QR code and enter the 6-digit code. Every later sign in then needs a code from that app. You can change this later in Settings.
 2. Set a new password of at least 12 characters.
@@ -121,6 +122,8 @@ If the database command shows an error, the previous data is kept.
 ## Access from other computers
 
 Open `http://<address of this PC>:3100` on a computer in the same network. Windows Firewall may ask for permission. Do not forward this port on the router to the internet, because the connection is not encrypted.
+
+Use this for test patients only. For real patients, use the Ubuntu server, which adds HTTPS. See [local-dns.md](local-dns.md).
 
 ## Verification status
 

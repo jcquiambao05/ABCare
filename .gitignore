@@ -344,3 +344,6 @@ ABCare OmniFlow redesign-project/
 # Runtime PID files
 .ocr_pid
 .webapp_pid
+
+# Browser tests
+test-results/

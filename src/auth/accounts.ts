@@ -6,6 +6,14 @@ import type { Pool, PoolClient } from 'pg';
 export type AccountRole = 'staff' | 'admin';
 export const isAccountRole = (role: unknown): role is AccountRole => role === 'staff' || role === 'admin';
 
+/** The schema gives new accounts '!', which no password matches. The others are hashes of passwords that were public until 30 December 2026. */
+export const UNSAFE_PASSWORD_HASHES = [
+  '!',
+  '$2b$12$C2OVqQFQJc38IJ.dw.NBhOXf3/kZtcL4InN5oBcqhA36X4LgsYftC',
+  '$2b$12$UPmu9L9wjf.Suq9Y9i0RMeAreKQws1VwEuSaKjDPJYnH0sMDsaUba',
+  '$2b$12$ibbfQisjl1nsnx50Xv9q0.wVa1baNl5ZdbdtsMjOqbAVg2iwPXPRa',
+];
+
 const MAX_PER_ROLE = 2;
 const cleanEmail = (email: string) => email.trim().toLowerCase();
 

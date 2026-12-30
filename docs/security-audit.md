@@ -8,12 +8,10 @@ Reviewed against the source code on 21 December 2026, and updated on 30 December
 
 | No. | Severity | Issue | Location | Fix |
 |-----|----------|-------|----------|-----|
-| 1 | High | No encryption when the app is opened directly on port 3100 | `docker-compose.yml` | Use the Ubuntu server deployment with a domain, which adds HTTPS |
+| 1 | High | No encryption when the app is opened directly on port 3100 | `docker-compose.yml` | Use the Ubuntu server deployment. It adds HTTPS and closes the port, also without a public domain. It is not installed at the clinic yet |
 | 2 | Medium | The authenticator is optional. An account without one is protected by its password only | `src/auth/authRoutes.ts` | Turn it on in Settings, at least for the Super Admin and doctor accounts |
 | 6 | Low | No Content Security Policy | `server.ts` | Add a policy |
 | 7 | Low | Audit records can be changed by anyone with database access | `database/full_schema.sql` | Restrict database permissions |
-
-The first person to sign in to a default account sets its password and its authenticator choice. Sign in to all three accounts right after installation, before other people can reach the app.
 
 ## Resolved since the May 2026 audit
 
@@ -40,7 +38,9 @@ The first person to sign in to a default account sets its password and its authe
 | No automatic sign out after inactivity | The browser signs out after 15 minutes without activity, with a warning 1 minute before. The token itself still expires after 8 hours |
 | Files in `/uploads` opened without sign in | A signed in session is required. The Nginx rule that blocked photos on the server deployment is removed |
 | Open signup gave staff or doctor access | The superadmin must approve each new account |
-| Default passwords could stay in use | All three default accounts must set a new password. The app also applies this at startup to existing databases |
+| The passwords of the first accounts were public | Each installation gets random temporary passwords, shown once. Older installations that still use a public password get one at the next start |
+| A page without a request limit told whether a password reset code was right | The page is removed. It was not used |
+| Phone numbers and SMS texts of patients were written to the app log | Only the appointment number is logged |
 | Authenticator could be bypassed | An account with an authenticator cannot sign in without the code. Turning it off in Settings needs the password |
 | The token from the password step opened parts of the API | Tokens for unfinished steps are refused by the API |
 | Anyone could set the authenticator of an account by its id | Setup needs a token given after signup or a correct password |
@@ -57,6 +57,7 @@ The first person to sign in to a default account sets its password and its authe
 ## Controls in place
 
 * Passwords are hashed with bcrypt, 12 rounds.
+* Automatic tests check which role can use each API route. A new route fails the tests until its roles are listed.
 * An account is locked for 15 minutes after 5 failed sign in attempts.
 * Password reset codes expire after 10 minutes, with 60 seconds between requests.
 * API routes check the user role on the server. The public routes are health, password reset and appointment confirmation.

@@ -251,61 +251,15 @@ CREATE INDEX IF NOT EXISTS idx_appt_doctor_date ON appointments(doctor_id, appoi
 CREATE INDEX IF NOT EXISTS idx_appt_series     ON appointments(series_id) WHERE series_id IS NOT NULL;
 
 -- ============================================================
--- 11. DEFAULT ACCOUNTS
--- Passwords listed below — CHANGE AFTER FIRST LOGIN
+-- 11. FIRST ACCOUNTS
+-- '!' is not a password: nobody can sign in with it. The setup script
+-- replaces it with a random temporary password and shows it once.
 -- ============================================================
-
--- Super Admin: username=adminabcare  password=Admin@ABCare2026
-INSERT INTO admin_users (id, email, name, display_name, password_hash, role, mfa_enabled, failed_login_attempts, password_must_change, created_at)
-VALUES (
-  'superadmin-001',
-  'adminabcare@abclinic.local',
-  'Super Admin',
-  'Super Admin',
-  '$2b$12$C2OVqQFQJc38IJ.dw.NBhOXf3/kZtcL4InN5oBcqhA36X4LgsYftC',
-  'superadmin',
-  FALSE, 0, TRUE, NOW()
-) ON CONFLICT (id) DO UPDATE SET
-  role = 'superadmin',
-  password_hash = '$2b$12$C2OVqQFQJc38IJ.dw.NBhOXf3/kZtcL4InN5oBcqhA36X4LgsYftC',
-  password_must_change = TRUE,
-  mfa_enabled = FALSE,
-  failed_login_attempts = 0,
-  locked_until = NULL;
-
--- Staff account: staff@abcclinic.com  password=Staff@ABC2026!
-INSERT INTO admin_users (id, email, name, display_name, password_hash, role, mfa_enabled, failed_login_attempts, password_must_change)
-VALUES (
-  'staff-001',
-  'staff@abcclinic.com',
-  'Clinic Staff',
-  'Clinic Staff',
-  '$2b$12$UPmu9L9wjf.Suq9Y9i0RMeAreKQws1VwEuSaKjDPJYnH0sMDsaUba',
-  'staff', FALSE, 0, TRUE
-) ON CONFLICT (email) DO NOTHING;
-
--- Doctor account: doctor@abcclinic.com  password=Doctor@ABC2026!
-INSERT INTO admin_users (id, email, name, display_name, password_hash, role, mfa_enabled, failed_login_attempts, password_must_change)
-VALUES (
-  'doctor-001',
-  'doctor@abcclinic.com',
-  'Clinic Doctor',
-  'Clinic Doctor',
-  '$2b$12$ibbfQisjl1nsnx50Xv9q0.wVa1baNl5ZdbdtsMjOqbAVg2iwPXPRa',
-  'admin', FALSE, 0, TRUE
-) ON CONFLICT (email) DO NOTHING;
-
--- ============================================================
--- DEFAULT ACCOUNTS SUMMARY
--- ============================================================
--- | Role       | Login username          | Password           |
--- |------------|-------------------------|--------------------|
--- | Superadmin | adminabcare             | Admin@ABCare2026   |
--- | Doctor     | doctor@abcclinic.com    | Doctor@ABC2026!    |
--- | Staff      | staff@abcclinic.com     | Staff@ABC2026!     |
--- ============================================================
--- IMPORTANT: Change all passwords after first login!
--- ============================================================
+INSERT INTO admin_users (id, email, name, display_name, password_hash, role, password_must_change) VALUES
+  ('superadmin-001', 'adminabcare@abclinic.local', 'Super Admin',   'Super Admin',   '!', 'superadmin', TRUE),
+  ('staff-001',      'staff@abcclinic.com',        'Clinic Staff',  'Clinic Staff',  '!', 'staff',      TRUE),
+  ('doctor-001',     'doctor@abcclinic.com',       'Clinic Doctor', 'Clinic Doctor', '!', 'admin',      TRUE)
+ON CONFLICT DO NOTHING;
 
 -- ============================================================
 -- 11. APPOINTMENT LIFECYCLE TABLES (added in overhaul)
@@ -485,9 +439,4 @@ CREATE TABLE IF NOT EXISTS medical_charts_backup (
 --           appointments, appointment_tokens, appointment_status_log,
 --           sms_log, daily_briefings, doctor_schedules, schedule_blocks,
 --           faq_entries, medical_charts_backup
---
--- Default login credentials (CHANGE AFTER FIRST LOGIN):
---   Superadmin : adminabcare            / Admin@ABCare2026
---   Doctor     : doctor@abcclinic.com   / Doctor@ABC2026!
---   Staff      : staff@abcclinic.com    / Staff@ABC2026!
 -- ============================================================

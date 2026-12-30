@@ -114,6 +114,11 @@ ensure_image() {
   build_app || die "Build failed. Nothing was started."
 }
 
+# Accounts without their own password get a random temporary one, shown once. Does nothing otherwise.
+first_passwords() {
+  dc exec -T app node build/first-passwords.js || warn "The first passwords were not set. Try again: bash manage.sh first-passwords"
+}
+
 print_ready() {
   echo ""
   ok "ABCare OmniFlow is ready"
@@ -130,7 +135,6 @@ cmd_setup() {
   dc version >/dev/null || die "Docker is not available"
   ensure_env
   cmd_start
-  warn "Sign in with a default account and change every default password"
 }
 
 cmd_start() {
@@ -141,6 +145,7 @@ cmd_start() {
   dc up -d
   wait_healthy || die "App did not start in time. Check: bash manage.sh logs"
   print_ready stop "bash manage.sh logs"
+  first_passwords
 }
 
 cmd_stop() {
@@ -477,6 +482,7 @@ Other:
   reset-mfa <email>  Remove a lost authenticator from an account
   unlock <email>     Unlock an account after 5 wrong passwords
   reset-password <email>  Set a temporary password for an account
+  first-passwords  Give new accounts a random temporary password. Start does this too
   security         Check for secrets before a git push
 
 HELP
@@ -503,6 +509,7 @@ case "${1:-help}" in
   reset-mfa)      cmd_reset_mfa "${2:-}" ;;
   unlock)         cmd_unlock "${2:-}" ;;
   reset-password) cmd_reset_password "${2:-}" ;;
+  first-passwords) first_passwords ;;
   security)       exec bash "$SCRIPT_DIR/scripts/check-secrets.sh" ;;
   help|-h|--help) cmd_help ;;
   *)              cmd_help; die "Unknown command: $1" ;;
