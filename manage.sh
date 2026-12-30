@@ -187,7 +187,7 @@ cmd_status() {
 }
 
 cmd_update() {
-  git -C "$SCRIPT_DIR" pull origin main
+  git -C "$SCRIPT_DIR" pull --ff-only origin "$(git -C "$SCRIPT_DIR" branch --show-current)"
   # exec: run the updated copy of this script, not the one already loaded
   exec bash "$SCRIPT_DIR/manage.sh" rebuild
 }

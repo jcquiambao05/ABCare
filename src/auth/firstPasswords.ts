@@ -20,6 +20,8 @@ const ROLES: Record<string, string> = { superadmin: 'Super Admin', admin: 'Docto
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 try {
+  // A disabled account gets no password. The Super Admin sets a temporary one after enabling it.
+  await pool.query("UPDATE admin_users SET password_hash = '!', session_version = session_version + 1 WHERE disabled AND password_hash <> '!' AND password_hash = ANY($1)", [UNSAFE_PASSWORD_HASHES]);
   const { rows } = await pool.query(
     "SELECT id, email, role, password_hash FROM admin_users WHERE password_hash = ANY($1) AND NOT disabled ORDER BY role = 'superadmin' DESC, role", [UNSAFE_PASSWORD_HASHES]);
   const lines: string[] = [];

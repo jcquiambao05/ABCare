@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import bcrypt from 'bcrypt';
+import { UNSAFE_PASSWORD_HASHES } from '../src/auth/accounts.js';
 import { startTestDb } from './testDb.js';
 import { startTestServer } from './testServer.js';
 
@@ -66,6 +67,11 @@ test('accounts without their own password get a random temporary one, once', asy
   }
   assert.equal(run(current), '');
   assert.deepEqual(await accounts(current), saved);
+
+  // A disabled account loses its public password, so enabling it later does not open it
+  await current.pool.query("UPDATE admin_users SET password_hash = $1, disabled = TRUE WHERE role = 'staff'", [UNSAFE_PASSWORD_HASHES[3]]);
+  assert.equal(run(current), '');
+  assert.equal((await current.pool.query("SELECT password_hash FROM admin_users WHERE role = 'staff'")).rows[0].password_hash, '!');
 
   // Of an older database, only the account with a public password
   assert.match(run(old), /d@test\.local/);

@@ -4,6 +4,7 @@
 # Tested on Ubuntu 22.04 LTS (Jammy) and 24.04 LTS (Noble Numbat)
 # Run as root or with sudo on a fresh Ubuntu server
 # Usage: sudo bash scripts/deploy-ubuntu-server.sh
+# Another branch, for a trial: sudo ABCCARE_BRANCH=<branch> bash scripts/deploy-ubuntu-server.sh
 # ============================================================
 
 set -e  # Exit on any error
@@ -83,11 +84,11 @@ fi
 # ============================================================
 info "Step 3/10 — Setting up application..."
 if [ ! -d "$INSTALL_DIR" ]; then
-  git clone https://github.com/jcquiambao05/ABC-Patient-s-Directory-.git "$INSTALL_DIR"
+  git clone --branch "${ABCCARE_BRANCH:-main}" https://github.com/jcquiambao05/ABC-Patient-s-Directory-.git "$INSTALL_DIR"
   log "Repository cloned to $INSTALL_DIR"
 else
   warn "Directory $INSTALL_DIR already exists — pulling latest..."
-  cd "$INSTALL_DIR" && git pull origin main
+  cd "$INSTALL_DIR" && git pull --ff-only origin "$(git branch --show-current)"
 fi
 
 cd "$INSTALL_DIR"

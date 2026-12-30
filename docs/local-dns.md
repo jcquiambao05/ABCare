@@ -12,6 +12,14 @@ For a new server, run the deployment script and press Enter when it asks for the
 sudo bash scripts/deploy-ubuntu-server.sh
 ```
 
+Before the version for the clinic is in `main`, install the trial branch:
+
+```bash
+git clone --branch phase-1-fixes https://github.com/jcquiambao05/ABC-Patient-s-Directory-.git
+cd ABC-Patient-s-Directory-
+sudo ABCCARE_BRANCH=phase-1-fixes bash scripts/deploy-ubuntu-server.sh
+```
+
 For a server that already runs the app through that script, run only this part:
 
 ```bash
@@ -78,4 +86,4 @@ The certificate can sign only `abccare.internal`. It cannot be used to imitate o
 
 ## Verification status
 
-The DNS, HTTPS, certificate renewal and undo steps were tested on 30 December 2026 in an Ubuntu 24.04 container. The firewall step, a real server, the router and the steps for each device are unverified.
+Tested on 30 December 2026: certificate renewal and undo in an Ubuntu 24.04 container, and the full deployment script with the firewall and a restart in an Ubuntu 24.04 virtual machine. Ubuntu 22.04, the clinic server, the router and the steps for each device are unverified.
